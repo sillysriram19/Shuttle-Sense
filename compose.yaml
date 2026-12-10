@@ -1,0 +1,48 @@
+services:
+  web:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment: &app-environment
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY}
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+      DJANGO_DEBUG: "false"
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?Set DJANGO_ALLOWED_HOSTS}
+      DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:?Set the HTTPS origin}
+      DJANGO_TRUST_PROXY: ${DJANGO_TRUST_PROXY:-false}
+      DJANGO_SSL_REDIRECT: ${DJANGO_SSL_REDIRECT:-true}
+      REDIS_URL: redis://redis:6379/0
+      MEDIA_ROOT: /data/media
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
+    volumes:
+      - recordings:/data/media
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+  worker:
+    build: .
+    command: ["celery", "-A", "config", "worker", "--loglevel=info", "--concurrency=1"]
+    environment: *app-environment
+    volumes:
+      - recordings:/data/media
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+volumes:
+  recordings:
+  redis-data:

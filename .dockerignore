@@ -1,0 +1,13 @@
+.env
+.env.*
+**/*.env
+!.env.example
+.venv
+.git
+__pycache__
+*.pyc
+db.sqlite3
+media
+staticfiles
+node_modules
+tests

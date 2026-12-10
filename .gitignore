@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+deploy/production.env
+.venv/
+__pycache__/
+*.pyc
+db.sqlite3
+media/
+staticfiles/
+node_modules/
+repo-publish/

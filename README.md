@@ -1,1 +1,77 @@
-# Shuttle-Sense
+# Shuttle Sense
+
+The application opens on a dedicated login page. Sign in or create a player account to open the main workspace. Signing out returns to the login page.
+
+## Installable app
+
+Shuttle Sense includes a web app manifest, home-screen icons, standalone display mode and a service worker with a public offline fallback. Open it in a supported browser and select **Install app** after signing in, or use the browser's install menu. On iOS, use Safari's Share → Add to Home Screen. A phone requires the hosted HTTPS URL; this computer's localhost address cannot be used from a phone. Hosting is still pending.
+
+Authentication, uploads and analysis require an online backend. The service worker caches only the public offline page and app icons; it never caches accounts, API responses or private recordings. Native installation and device-specific offline behavior have not been tested on physical phones.
+
+Local application foundation for camera-based badminton analysis. The supplied brief ends at “15. Machine”; this implementation covers a usable player preview and a Django analysis API scaffold. It is not a validated computer-vision system.
+
+## Run the frontend
+
+Requires Node.js 20+; no package installation needed.
+
+```sh
+npm run dev
+```
+
+If npm is unavailable, run `node server.mjs` directly. Open http://127.0.0.1:5173. Dashboard numbers are explicitly illustrative. Upload preview, session metadata, search, court reference-point selection, CSV exports, camera selection, optional recording, pause/resume, and physics calculators work locally. Session metadata is saved in browser localStorage; original videos are not persisted. Clear browser data to remove local metadata. Camera capture requires localhost or HTTPS. Fonts fall back to system fonts offline.
+
+## Django API
+
+Python 3.11 or 3.12, PostgreSQL, Redis and FFmpeg are recommended. A bundled Python 3.12 runtime was found and dependencies were installed in `.venv`. Backend startup is currently blocked by Windows Application Control refusing to load the psycopg binary driver, including outside the sandbox. Supabase connectivity and migrations remain unverified. Use an environment where the PostgreSQL driver is permitted before starting the backend.
+
+```sh
+python -m venv .venv
+# Activate the virtual environment for your shell.
+pip install -r requirements.txt
+# Create .env using .env.example, or set deployment environment variables.
+# Django loads .env automatically; existing environment variables take precedence.
+python manage.py makemigrations analysis
+python manage.py migrate
+python manage.py createsuperuser
+python manage.py runserver
+celery -A config worker -l info --pool=solo
+```
+
+The frontend is connected to this API. The Node server proxies `/api/` to `127.0.0.1:8000`, keeping session cookies, CSRF protection, and uploads on the same browser origin. Django also serves the same frontend at `/` with development static assets.
+
+### Run the connected app locally
+
+Windows Application Control currently blocks this machine's PostgreSQL driver. To run the application with a separate local SQLite database while preserving the Supabase configuration:
+
+```powershell
+.\.venv\Scripts\python.exe manage.py migrate --settings=config.local_settings
+.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000 --settings=config.local_settings --noreload
+# In a second terminal:
+node server.mjs
+```
+
+Open http://127.0.0.1:5173 and click **Sign in** in the profile area. Create a player account with a password of at least 10 characters or sign in with an existing Django account. This local mode uses Django accounts and local storage; it does not use Supabase Auth or the Supabase database. Use the default settings to connect to Supabase once the PostgreSQL driver can load. No default password is created.
+
+Uploads are sent as multipart requests. Sessions, calibration, authenticated recording playback, deletion, CSV/PDF downloads, job submission, cancellation and polling use the API. Signed-in screens hide sample performance data. Uploads and job failures display server errors; unsuccessful requests do not create fake server sessions. Live camera capture still records locally and can be uploaded afterward; live inference is unavailable. Redis and a Celery worker are required for background processing. Model weights remain unconfigured.
+
+API routes: `/api/sessions/` (list, create, retrieve, delete), `/{id}/process/`, `/{id}/cancel/`, `/{id}/feedback/`, `/{id}/report-csv/`, and `/{id}/report-pdf/`. Multipart create accepts `name`, `recording`, `court`, `player_id` and optionally a `calibration` JSON object containing four ordered `[x,y]` pairs. Coach assignments and staff permissions are controlled in Django admin. Bearer tokens are validated against Supabase Auth's user endpoint; client-supplied roles are never trusted. Session authentication is also available. WebSocket status at `/ws/sessions/{id}/` uses Django session authentication and origin validation. Do not put bearer tokens in query strings.
+
+## Measurement behavior
+
+The Celery job validates video decodability and extracts metadata. It then explicitly fails with “models not configured”; it never invents inference. Model weights, trained TrackNet/racket detectors, persistent tracking, pose inference, timestamp extraction, annotations, event classification, technique evaluation and confidence calibration remain to be implemented and validated against labelled footage. High-frame-rate fidelity and airborne geometry are not implemented. OpenCV metadata FPS alone is insufficient for variable-frame-rate measurements.
+
+Ground-plane homography validates convex court corners. Jump estimates use `h = gt²/8` with the equal takeoff/landing centre-of-mass assumption. Energy is `½mv²` in Joules. Racket impact power/force and unvalidated airborne shuttle speeds are unavailable. Automatic scientific accuracy is not claimed.
+
+## Remaining production work
+
+Supabase registration/login/password recovery, Supabase Storage and RLS, versioned model adapters and datasets, role-specific coach UI, production authentication rate limits, live inference and recovery, automatic shot recognition/manual correction, model-based scoring, historical comparisons, and storage quotas remain outstanding. Django account creation, login, logout and frontend/API integration are implemented. Local Django files are access-controlled through the API and should never be exposed as public media URLs. Use private Supabase buckets and short-lived signed access when implementing storage.
+
+Do not deploy with DEBUG enabled. Configure TLS, reverse-proxy upload limits, secure secrets, production ASGI hosting, private storage, and task resource limits before deployment.
+
+## Tests
+
+```sh
+npm test
+```
+
+Tests cover physical units, invalid flight-time inputs, movement with irregular timestamps, API error handling, multipart requests, CSRF rotation and pagination. Run isolated backend integration tests with `.\.venv\Scripts\python.exe manage.py test analysis --settings=config.test_settings`. These exercise registration, login/logout, CSRF enforcement, upload, calibration, report access, deletion, and player/coach isolation using a temporary test database. They do not validate model accuracy or Supabase connectivity.

@@ -1,0 +1,3 @@
+export function jumpHeight(flightSeconds){if(!Number.isFinite(flightSeconds)||flightSeconds<=0||flightSeconds>2)throw new Error('Flight time must be between 0 and 2 seconds.');return 9.81*flightSeconds**2/8;}
+export function kineticEnergy(massGrams,speedMps){if(!Number.isFinite(massGrams)||massGrams<=0||!Number.isFinite(speedMps)||speedMps<0)throw new Error('Positive mass and non-negative speed required.');return .5*(massGrams/1000)*speedMps**2;}
+export function movement(points){let distance=0;const speeds=[];for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i],dt=b.t-a.t;if(dt<=0)throw Error('Timestamps must increase.');const d=Math.hypot(b.x-a.x,b.y-a.y);distance+=d;speeds.push(d/dt);}return {distance,speeds};}
