@@ -4,9 +4,19 @@ from rest_framework import serializers
 from .models import Session
 
 class SessionSerializer(serializers.ModelSerializer):
+    display_metrics = serializers.SerializerMethodField()
+
+    def get_display_metrics(self, session):
+        metadata = session.metadata or {}
+        duration = metadata.get('duration_seconds')
+        if duration is None and metadata.get('fps', 0) > 0:
+            duration = metadata.get('frame_count', 0) / metadata['fps']
+        valid = session.status == 'completed' and session.results.get('validated') is True
+        return {'duration_seconds': duration, 'score': session.results.get('overall_score') if valid else None, 'jump_cm': session.results.get('jump_cm') if valid else None, 'reliability': 'Validated analysis' if valid else 'No validated measurements available.'}
+
     class Meta:
         model = Session
-        fields = ['id', 'name', 'recording', 'court', 'player_id', 'status', 'progress', 'calibration', 'metadata', 'results', 'error', 'created_at']
+        fields = ['id', 'name', 'recording', 'court', 'player_id', 'status', 'progress', 'calibration', 'metadata', 'results', 'error', 'created_at', 'display_metrics']
         read_only_fields = ['id', 'status', 'progress', 'metadata', 'results', 'error', 'created_at']
         extra_kwargs = {'recording': {'write_only': True}}
 

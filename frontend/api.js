@@ -23,6 +23,10 @@ export class ApiClient {
   login(username,password){return this.request('/api/auth/login/',{method:'POST',body:{username,password}});}
   register(username,password){return this.request('/api/auth/register/',{method:'POST',body:{username,password}});}
   logout(){return this.request('/api/auth/logout/',{method:'POST',body:{}});}
+  profile(){return this.request('/api/auth/profile/');}
+  updateProfile(body){return this.request('/api/auth/profile/',{method:'PATCH',body});}
+  dashboard(){return this.request('/api/sessions/dashboard/');}
+  calculate(body){return this.request('/api/calculations/',{method:'POST',body});}
   async sessions(){let path='/api/sessions/',rows=[];while(path){const data=await this.request(path);if(Array.isArray(data))return data;rows.push(...data.results);if(data.next){const next=new URL(data.next,globalThis.location?.origin||'http://localhost');if(next.pathname!=='/api/sessions/')throw new ApiError('Invalid pagination URL.');path=next.pathname+next.search;}else path=null;}return rows;}
   create(form){return this.request('/api/sessions/',{method:'POST',body:form});}
   update(id,body){return this.request(`/api/sessions/${encodeURIComponent(id)}/`,{method:'PATCH',body});}
@@ -33,6 +37,6 @@ export class ApiClient {
 }
 
 export function sessionFromApi(row){
-  const duration=row.metadata?.duration_seconds;
-  return {...row,remote:true,date:row.created_at?.slice(0,10)||'',type:'Uploaded video',duration:Number.isFinite(duration)?`${Math.floor(duration/60)}:${String(Math.floor(duration%60)).padStart(2,'0')}`:'—',score:null,jump:null};
+  const duration=row.display_metrics?.duration_seconds;
+  return {...row,remote:true,date:row.created_at?.slice(0,10)||'',type:'Uploaded video',duration:Number.isFinite(duration)?`${Math.floor(duration/60)}:${String(Math.floor(duration%60)).padStart(2,'0')}`:'—',score:row.display_metrics?.score??null,jump:row.display_metrics?.jump_cm??null};
 }

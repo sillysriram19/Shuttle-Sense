@@ -10,6 +10,12 @@ Authentication, uploads and analysis require an online backend. The service work
 
 Local application foundation for camera-based badminton analysis. The supplied brief ends at “15. Machine”; this implementation covers a usable player preview and a Django analysis API scaffold. It is not a validated computer-vision system.
 
+## Backend responses
+
+All account and session data, dashboard counts, calibration persistence, job states, report files, and manual physics estimates come from authenticated Django endpoints. The frontend has no sample sessions, synthetic charts, localStorage session fallback, browser-generated CSV reports, or client-side physics calculations. When the backend fails, the UI reports the failure and does not generate replacement results. `/api/sessions/dashboard/` provides authorized aggregate counts and analysis capability messages. `/api/calculations/` validates manual inputs and returns flight-time jump estimates and shuttlecock kinetic energy; these are labelled estimates, not automatic video measurements.
+
+The browser still handles UI interactions, camera permissions, capture telemetry, video preview and recording. With consent, stopping a recording uploads it to Django; no saved session is claimed before server confirmation. On upload failure, a local recording backup is downloaded without creating a fake account session. The profile includes private optional contact details, address and playing preferences. No AI inference models are configured yet.
+
 ## Run the frontend
 
 Requires Node.js 20+; no package installation needed.
@@ -18,7 +24,7 @@ Requires Node.js 20+; no package installation needed.
 npm run dev
 ```
 
-If npm is unavailable, run `node server.mjs` directly. Open http://127.0.0.1:5173. Dashboard numbers are explicitly illustrative. Upload preview, session metadata, search, court reference-point selection, CSV exports, camera selection, optional recording, pause/resume, and physics calculators work locally. Session metadata is saved in browser localStorage; original videos are not persisted. Clear browser data to remove local metadata. Camera capture requires localhost or HTTPS. Fonts fall back to system fonts offline.
+If npm is unavailable, run `node server.mjs` directly. Open http://127.0.0.1:5173 and run Django on port 8000 as described below. Account data and results require the backend; the frontend never substitutes sample sessions. Camera capture requires localhost or HTTPS. Fonts fall back to system fonts offline.
 
 ## Django API
 
@@ -52,13 +58,13 @@ node server.mjs
 
 Open http://127.0.0.1:5173 and click **Sign in** in the profile area. Create a player account with a password of at least 10 characters or sign in with an existing Django account. This local mode uses Django accounts and local storage; it does not use Supabase Auth or the Supabase database. Use the default settings to connect to Supabase once the PostgreSQL driver can load. No default password is created.
 
-Uploads are sent as multipart requests. Sessions, calibration, authenticated recording playback, deletion, CSV/PDF downloads, job submission, cancellation and polling use the API. Signed-in screens hide sample performance data. Uploads and job failures display server errors; unsuccessful requests do not create fake server sessions. Live camera capture still records locally and can be uploaded afterward; live inference is unavailable. Redis and a Celery worker are required for background processing. Model weights remain unconfigured.
+Uploads are sent as multipart requests. Sessions, calibration, authenticated recording playback, deletion, CSV/PDF downloads, job submission, cancellation and polling use the API. Signed-in screens hide sample performance data. Uploads and job failures display server errors; unsuccessful requests do not create fake server sessions. Live camera capture still records locally and can be uploaded afterward; live inference is unavailable. Redis and a Celery worker are required for background processing. The bundled MediaPipe Pose Landmarker Lite model enables calibration-free pose analysis.
 
 API routes: `/api/sessions/` (list, create, retrieve, delete), `/{id}/process/`, `/{id}/cancel/`, `/{id}/feedback/`, `/{id}/report-csv/`, and `/{id}/report-pdf/`. Multipart create accepts `name`, `recording`, `court`, `player_id` and optionally a `calibration` JSON object containing four ordered `[x,y]` pairs. Coach assignments and staff permissions are controlled in Django admin. Bearer tokens are validated against Supabase Auth's user endpoint; client-supplied roles are never trusted. Session authentication is also available. WebSocket status at `/ws/sessions/{id}/` uses Django session authentication and origin validation. Do not put bearer tokens in query strings.
 
 ## Measurement behavior
 
-The Celery job validates video decodability and extracts metadata. It then explicitly fails with “models not configured”; it never invents inference. Model weights, trained TrackNet/racket detectors, persistent tracking, pose inference, timestamp extraction, annotations, event classification, technique evaluation and confidence calibration remain to be implemented and validated against labelled footage. High-frame-rate fidelity and airborne geometry are not implemented. OpenCV metadata FPS alone is insufficient for variable-frame-rate measurements.
+Backend video analysis uses MediaPipe 0.10.32 and the official Pose Landmarker Lite model in models/pose_landmarker_lite.task. It samples at up to 10 frames/second, detects one person and summarizes visible elbow and knee angles from estimated 3D landmarks. No court calibration is required. Results include detection coverage, model identity, sample counts and limitations; they are estimates, not validated physical measurements. Player identity tracking, shot classification, shuttle/racket detection, real distances and automatic jump height remain unavailable. Videos must have a readable frame rate and be no longer than 30 minutes. Local development runs jobs in a background thread; production requires a Celery worker using the same media storage and model bundle. Restarting the local server interrupts local jobs. Official model: https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task. Documentation: https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker.
 
 Ground-plane homography validates convex court corners. Jump estimates use `h = gt²/8` with the equal takeoff/landing centre-of-mass assumption. Energy is `½mv²` in Joules. Racket impact power/force and unvalidated airborne shuttle speeds are unavailable. Automatic scientific accuracy is not claimed.
 
@@ -75,3 +81,8 @@ npm test
 ```
 
 Tests cover physical units, invalid flight-time inputs, movement with irregular timestamps, API error handling, multipart requests, CSRF rotation and pagination. Run isolated backend integration tests with `.\.venv\Scripts\python.exe manage.py test analysis --settings=config.test_settings`. These exercise registration, login/logout, CSRF enforcement, upload, calibration, report access, deletion, and player/coach isolation using a temporary test database. They do not validate model accuracy or Supabase connectivity.
+
+
+Calibrated movement: session calibration maps four ordered court corners (near left, near right, far right, far left) to court metres. The pose pipeline projects visible foot midpoints, uses decoded frame timestamps, samples one-person frames and rejects gaps, off-court positions and implausible jumps. Short-window aggregation and a noise threshold reduce drift but do not establish measurement accuracy. Results are estimates; occlusion, jumping, lens distortion and person changes can invalidate them. Validate against known distances before relying on measurements. A dedicated shuttle detector, 3D geometry or measurement sensor is still required for shuttle speed. Changing court/calibration clears previous results and permits reprocessing.
+
+The public landing page opens before the workspace, with responsive layout, animated court illustration, reveal transitions and reduced-motion support. Sign-in remains required for account and recording endpoints.

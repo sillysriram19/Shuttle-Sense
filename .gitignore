@@ -10,3 +10,12 @@ media/
 staticfiles/
 node_modules/
 repo-publish/
+
+# Downloaded verification fixtures and local installers
+models/*.jpg
+models/*.whl
+models/wheels/
+models/install_runtime.py
+models/verify_pose.py
+models/*.avi
+models/verify_http.py

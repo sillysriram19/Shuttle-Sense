@@ -1,6 +1,4 @@
 import math
-import cv2
-import numpy as np
 
 def jump_height(flight_seconds, timing_uncertainty=0.0):
     if not math.isfinite(flight_seconds) or not 0 < flight_seconds <= 2 or not math.isfinite(timing_uncertainty) or timing_uncertainty < 0:
@@ -13,6 +11,8 @@ def kinetic_energy(mass_kg, speed_mps):
     return 0.5 * mass_kg * speed_mps ** 2
 
 def court_homography(points, court='doubles'):
+    import cv2
+    import numpy as np
     corners = np.asarray(points, dtype=np.float32)
     if corners.shape != (4, 2) or not np.isfinite(corners).all():
         raise ValueError('Four finite coordinate pairs required.')
@@ -26,6 +26,7 @@ def court_homography(points, court='doubles'):
 
 def movement_metrics(samples):
     """Ground-plane metre coordinates only; timestamps in seconds."""
+    import numpy as np
     if len(samples) < 2:
         raise ValueError('At least two measurements required.')
     values = np.asarray(samples, dtype=float)

@@ -7,3 +7,6 @@ DEBUG = True
 SESSION_COOKIE_SECURE = False
 CSRF_COOKIE_SECURE = False
 CSRF_TRUSTED_ORIGINS = ['http://127.0.0.1:5173', 'http://localhost:5173']
+
+# Local inference without Redis; production uses the Celery worker.
+ANALYSIS_LOCAL_THREAD = True
