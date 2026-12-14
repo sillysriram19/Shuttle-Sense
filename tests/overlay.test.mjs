@@ -39,13 +39,29 @@ test('trail survives one occluded ankle and recorded tracks retain elbow angles'
   assert.equal(result.kneeDeg,110);assert.equal(result.elbowDeg,70);assert.equal(result.trail.length,1);
 });
 
-test('speed handles slow inference, duplicate timestamps, and seeks',()=>{
+test('speed measures known motion and rejects gaps, duplicate timestamps, and seeks',()=>{
   const samples=[];
-  assert.equal(context.updateArcSpeedKmh(samples,0,[0,0]),null);
-  const speed=context.updateArcSpeedKmh(samples,.8,[1,0]);
-  assert.ok(speed>0,'frames arriving slower than 0.55 seconds still produce speed');
-  assert.equal(context.updateArcSpeedKmh(samples,.8,[1,0],speed),speed);
-  assert.equal(samples.length,2);
-  assert.equal(context.updateArcSpeedKmh(samples,.1,[1,0],speed),null);
+  let speed=null;
+  for(let i=0;i<=10;i++)speed=context.updateArcSpeedKmh(samples,i*.1,[i*.1,0],speed);
+  assert.ok(Math.abs(speed-3.6)<.01);
+  const length=samples.length;
+  assert.equal(context.updateArcSpeedKmh(samples,1,[1,0],speed),speed);
+  assert.equal(samples.length,length);
+  assert.equal(context.updateArcSpeedKmh(samples,2,[1,0],speed),null);
   assert.equal(samples.length,1);
+  assert.equal(context.updateArcSpeedKmh(samples,.1,[1,0],speed),null);
+});
+
+test('stationary foot jitter does not accumulate into running speed',()=>{
+  const samples=[];
+  let speed=null;
+  for(let i=0;i<=20;i++)speed=context.updateArcSpeedKmh(samples,i*.1,[1+(i%2?.02:-.02),2],speed);
+  assert.equal(speed,0);
+});
+
+test('recorded trail breaks on tracking gaps and uncertain joints are hidden',()=>{
+  const kp={'27':[.4,.8,.9]};
+  const result=context.interpolateTrackAtTime([{t:0,kp},{t:1,kp}],1);
+  assert.equal(result.trail.length,1);
+  assert.equal(context.visibleTrailFoot({'27':[.4,.8,.2]}),null);
 });

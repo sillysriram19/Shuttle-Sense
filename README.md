@@ -97,3 +97,14 @@ Angle summaries retain extrema and add median and 5th/95th percentiles. The heur
 Live court transforms are cached by calibration coordinates and court type, without caching recordings or pose responses. Jump baseline windows use timestamp lookup rather than full-video scans for every sample. Frontend requests enforce deadlines through response-body downloads, combine caller cancellation with timeout, and reject pagination cycles. Background refreshes share in-flight requests and avoid reloading reminders on every analysis poll. MediaPipe resources close explicitly at process exit.
 
 These changes pass automated regression tests and synthetic checks. Real tracking accuracy, identity stability, jump measurements, and court calibration still require comparison with labelled real footage and independent measurements.
+
+
+## Repeatability and tracking update (2.2)
+
+Unchanged recording content, calibration, court type, player selection, measured profile height, model weights, runtime versions and analysis source reuse the saved per-session result. SHA-256 fingerprints invalidate reuse when these inputs change. This guarantees repeatability for reused inputs; it does not establish ground-truth accuracy. Historical results without fingerprints are analysed once with the current code.
+
+Offline pose analysis now runs one continuous temporal tracker at up to 640-pixel input width, with higher visibility thresholds. Live requests pass the prior hip center to reduce player switching without sharing tracking state across users. Stick interpolation is linear between observed landmarks and trails break at gaps or large position jumps. Uncertain landmarks are hidden.
+
+Speed uses robust median pairwise velocity slopes over continuous 0.8–1.0 second windows, with residual and gap rejection. Top speed is the fastest supported sustained estimate, not an instantaneous peak. Missing support yields no speed rather than a capped or invented number. Saved overlay speeds and top-speed summaries use the same masked ground samples and velocity estimator. Preview speed follows the same robust-window approach. Distances remain foot-position estimates and can still be affected by stride, perspective, camera movement and calibration error.
+
+Synthetic tests cover known constant velocity, stationary jitter, gaps, jump masks and exact saved-result reuse. Real-video error bounds have not been established. Confirm the selected player and four court corners; compare against measured distances and timings before relying on physical measurements.

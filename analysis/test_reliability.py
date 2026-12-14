@@ -57,4 +57,54 @@ class ReanalysisTests(TestCase):
             self.assertEqual(queue.call_count, 1)
         session.refresh_from_db()
         self.assertEqual(session.status, 'queued')
-        self.assertEqual(session.results, {})
+        self.assertEqual(session.results, {'old': True})
+
+class ReproducibilityTests(TestCase):
+    def test_unchanged_inputs_reuse_exact_results_and_changed_inputs_recompute(self):
+        from .tasks import analyze_session
+        owner = get_user_model().objects.create_user(username='repeat-check')
+        session = Session.objects.create(owner=owner, name='Repeat', recording='unused.mp4', status='queued')
+        with patch('analysis.reproducibility.analysis_fingerprint', side_effect=['same', 'same', 'changed']), patch('analysis.inference.analyze_video', return_value=({'fps': 30}, {'overall_score': 70, 'movement': {'peak_speed_mps': 2.0}})) as analyze:
+            analyze_session(str(session.id))
+            session.refresh_from_db()
+            saved = session.results
+            session.status = 'queued';session.save()
+            analyze_session(str(session.id))
+            session.refresh_from_db()
+            self.assertEqual(session.results, saved)
+            self.assertEqual(analyze.call_count, 1)
+            session.status = 'queued';session.save()
+            analyze_session(str(session.id))
+            self.assertEqual(analyze.call_count, 2)
+
+    def test_content_and_calibration_change_fingerprint(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from .reproducibility import analysis_fingerprint
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/'input.avi';path.write_bytes(b'first')
+            session = SimpleNamespace(recording=SimpleNamespace(path=str(path)),court='doubles',calibration={},player_id=1)
+            first = analysis_fingerprint(session, 175)
+            self.assertEqual(first, analysis_fingerprint(session, 175))
+            self.assertNotEqual(first, analysis_fingerprint(session, 180))
+            session.calibration = {'points': [[0, 0], [100, 0], [100, 100], [0, 100]]}
+            self.assertNotEqual(first, analysis_fingerprint(session, 175))
+            session.calibration={};path.write_bytes(b'other')
+            self.assertNotEqual(first, analysis_fingerprint(session, 175))
+
+class PlayerContinuityTests(SimpleTestCase):
+    def test_invalid_tracking_hint_is_rejected_before_model_execution(self):
+        from .inference import detect_live_pose
+        for hint in ([float('nan'), .5], [True, .5], [2, .5], 'wrong', [.5]):
+            with self.assertRaises(ValueError):
+                detect_live_pose(b'', previous_center=hint)
+
+    def test_invisible_outlier_does_not_move_player_center(self):
+        from types import SimpleNamespace
+        from .inference import _pose_bounds
+        landmarks = [SimpleNamespace(x=.4, y=.5, visibility=.9) for _ in range(33)]
+        landmarks[0] = SimpleNamespace(x=100, y=100, visibility=.01)
+        cx, cy, area = _pose_bounds(landmarks)
+        self.assertEqual((cx, cy), (.4, .5))
+        self.assertEqual(area, 0)

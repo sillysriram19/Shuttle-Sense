@@ -202,7 +202,10 @@ class SessionViewSet(viewsets.ModelViewSet):
             court = 'doubles'
         from .inference import detect_live_pose
         try:
-            return Response(detect_live_pose(frame_file.read(), points=points, court=court))
+            previous_center = request.data.get('previous_center')
+            if isinstance(previous_center, str):
+                previous_center = json.loads(previous_center)
+            return Response(detect_live_pose(frame_file.read(), points=points, court=court, previous_center=previous_center))
         except ValueError as exc:
             return Response({'detail': str(exc)}, status=400)
 
@@ -215,7 +218,7 @@ class SessionViewSet(viewsets.ModelViewSet):
         from .inference import available
         if not available():
             return Response({'detail': 'Pose model runtime or weights are missing.'}, status=503)
-        if not Session.objects.filter(pk=pk, status__in=['uploaded', 'failed', 'cancelled', 'completed']).update(status='queued', error='', progress=0, results={}):
+        if not Session.objects.filter(pk=pk, status__in=['uploaded', 'failed', 'cancelled', 'completed']).update(status='queued', error='', progress=0):
             return Response({'detail': 'Session is already active.'}, status=409)
         try:
             from django.conf import settings

@@ -157,10 +157,16 @@ def estimate_jumps(vertical_samples, player_height_cm=None):
 
 
 def _pose_bounds(landmarks):
-    xs = [lm.x for lm in landmarks]
-    ys = [lm.y for lm in landmarks]
+    visible = [lm for lm in landmarks if lm.visibility >= .5 and math.isfinite(lm.x) and math.isfinite(lm.y)]
+    if not visible:
+        return .5, .5, 0.
+    xs = [lm.x for lm in visible]
+    ys = [lm.y for lm in visible]
     cx = (min(xs) + max(xs)) / 2
     cy = (min(ys) + max(ys)) / 2
+    if all(landmarks[i].visibility >= .5 for i in (23, 24)):
+        cx = (landmarks[23].x+landmarks[24].x)/2
+        cy = (landmarks[23].y+landmarks[24].y)/2
     area = max(0.0, (max(xs) - min(xs)) * (max(ys) - min(ys)))
     return cx, cy, area
 
@@ -234,9 +240,9 @@ def _analyze_chunk(path, start_idx, end_idx, step, metadata, transform, court, j
             base_options=python.BaseOptions(model_asset_path=str(model_path())),
             running_mode=vision.RunningMode.VIDEO,
             num_poses=2,
-            min_pose_detection_confidence=0.25,
-            min_pose_presence_confidence=0.25,
-            min_tracking_confidence=0.25,
+            min_pose_detection_confidence=0.5,
+            min_pose_presence_confidence=0.5,
+            min_tracking_confidence=0.5,
         )
         samples, detected, multi_person = 0, 0, 0
         previous_timestamp = -1
@@ -264,9 +270,9 @@ def _analyze_chunk(path, start_idx, end_idx, step, metadata, transform, court, j
                     if not math.isfinite(timestamp) or timestamp <= previous_timestamp:
                         raise ValueError('Video timestamps are not monotonic. Convert to a constant-frame-rate video.')
                     previous_timestamp = timestamp
-                    if frame.shape[1] > 480:
-                        scale = 480 / frame.shape[1]
-                        frame = cv2.resize(frame, (480, max(1, round(frame.shape[0] * scale))), interpolation=cv2.INTER_LINEAR)
+                    if frame.shape[1] > 640:
+                        scale = 640 / frame.shape[1]
+                        frame = cv2.resize(frame, (640, max(1, round(frame.shape[0] * scale))), interpolation=cv2.INTER_LINEAR)
                     ts_ms = max(last_ts_ms + 1, round(timestamp))
                     last_ts_ms = ts_ms
                     image = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
@@ -279,6 +285,7 @@ def _analyze_chunk(path, start_idx, end_idx, step, metadata, transform, court, j
                         detected += 1
                         landmarks = result.pose_landmarks[idx]
                         world = result.pose_world_landmarks[idx]
+                        projected = None
                         if transform is not None:
                             projected = _project_foot(landmarks, metadata, transform, court)
                             if projected is not None:
@@ -287,6 +294,8 @@ def _analyze_chunk(path, start_idx, end_idx, step, metadata, transform, court, j
                                     ground_samples.append((timestamp / 1000, px, py))
                                 else:
                                     ground_samples.append((timestamp / 1000, float('nan'), float('nan')))
+                            if projected is None:
+                                ground_samples.append((timestamp / 1000, float('nan'), float('nan')))
                         if all(landmarks[i].visibility >= .65 for i in [11, 12, 23, 24, 31, 32]):
                             shoulder_y = (landmarks[11].y + landmarks[12].y) / 2
                             hip_y = (landmarks[23].y + landmarks[24].y) / 2
@@ -315,6 +324,9 @@ def _analyze_chunk(path, start_idx, end_idx, step, metadata, transform, court, j
                             'elbow': round(min(e_vals), 1) if e_vals else None,
                             'foot_m': [round(float(projected[1]), 2), round(float(projected[2]), 2)] if (transform is not None and projected is not None and projected[0]) else None,
                         })
+                    else:
+                        prev_center = None
+                        ground_samples.append((timestamp / 1000, float('nan'), float('nan')))
                 index += 1
         return samples, detected, multi_person, ground_samples, vertical_samples, values, track_samples
     finally:
@@ -345,9 +357,9 @@ def _get_live_pose_model():
             base_options=python.BaseOptions(model_asset_path=str(model_path())),
             running_mode=vision.RunningMode.IMAGE,
             num_poses=2,
-            min_pose_detection_confidence=0.22,
-            min_pose_presence_confidence=0.22,
-            min_tracking_confidence=0.22,
+            min_pose_detection_confidence=0.5,
+            min_pose_presence_confidence=0.5,
+            min_tracking_confidence=0.5,
         )
         _live_pose_model = vision.PoseLandmarker.create_from_options(options)
     return _live_pose_model
@@ -359,8 +371,10 @@ def _cached_court_transform(points, court):
     return court_homography(points, court)
 
 
-def detect_live_pose(frame_bytes, points=None, court='doubles'):
+def detect_live_pose(frame_bytes, points=None, court='doubles', previous_center=None):
     """Detect primary player stick keypoints, knee/arm angles, and court foot position from one frame."""
+    if previous_center is not None and (not isinstance(previous_center, (list, tuple)) or len(previous_center)!=2 or not all(isinstance(v, (int,float)) and not isinstance(v,bool) and math.isfinite(v) and 0<=v<=1 for v in previous_center)):
+        raise ValueError('Previous player center must be two normalized coordinates.')
     if not available():
         return {'available': False, 'detected': False, 'reason': 'Live pose tracking is unavailable.'}
     import cv2
@@ -398,7 +412,9 @@ def detect_live_pose(frame_bytes, points=None, court='doubles'):
     if not getattr(result, 'pose_landmarks', None):
         return {'available': True, 'detected': False}
 
-    idx, _ = _select_primary_pose(result, metadata, transform, court, None)
+    idx, center = _select_primary_pose(result, metadata, transform, court, previous_center)
+    if previous_center is not None and math.hypot(center[0]-previous_center[0], center[1]-previous_center[1]) > .2:
+        return {'available': True, 'detected': False, 'reason': 'Player continuity lost; reacquiring.'}
     landmarks = result.pose_landmarks[idx]
     world = result.pose_world_landmarks[idx]
 
@@ -454,7 +470,8 @@ def analyze_video(path, progress=lambda value: True, calibration=None, court="do
     step = max(1, math.ceil(fps / target_fps))
     joints = {'left_knee': (23, 25, 27), 'right_knee': (24, 26, 28), 'left_elbow': (11, 13, 15), 'right_elbow': (12, 14, 16)}
 
-    workers = min(4, max(1, (os.cpu_count() or 2) // 2))
+    # Preserve one temporal model/player history across the entire recording.
+    workers = 1
     if total < 180 or workers <= 1:
         ranges = [(0, total)]
     else:
@@ -532,13 +549,13 @@ def analyze_video(path, progress=lambda value: True, calibration=None, court="do
             kp_c = raw_kps[idx_s]
             smoothed_kp = {}
             for k, cv_val in kp_c.items():
-                if cv_val[2] < 0.12:
+                if cv_val[2] < 0.5:
                     smoothed_kp[k] = cv_val
                     continue
                 sx = sy = wsum = 0.0
                 for off, wt in zip((-2, -1, 0, 1, 2), weights):
                     nb = raw_kps[idx_s + off].get(k)
-                    if nb and nb[2] >= 0.12 and math.hypot(nb[0] - cv_val[0], nb[1] - cv_val[1]) <= 0.18:
+                    if nb and nb[2] >= 0.5 and math.hypot(nb[0] - cv_val[0], nb[1] - cv_val[1]) <= 0.18:
                         sx += nb[0] * wt
                         sy += nb[1] * wt
                         wsum += wt
@@ -560,40 +577,24 @@ def analyze_video(path, progress=lambda value: True, calibration=None, court="do
                 if fw > 0:
                     track_samples[idx_s]['foot_m'] = [round(fx / fw, 3), round(fy / fw, 3)]
 
-    # Centered zero-lag speed (km/h) along smoothed court foot positions
-    smooth_speed = 0.0
-    for idx_s, item in enumerate(track_samples):
-        f_cur = item.get('foot_m')
-        if not f_cur:
-            smooth_speed = 0.0
-            continue
-        f_prev = track_samples[idx_s - 1].get('foot_m') if idx_s > 0 else None
-        f_next = track_samples[idx_s + 1].get('foot_m') if idx_s + 1 < n_trk else None
-        if f_prev and f_next:
-            dt = track_samples[idx_s + 1]['t'] - track_samples[idx_s - 1]['t']
-            dist = math.hypot(f_next[0] - f_prev[0], f_next[1] - f_prev[1])
-        elif f_prev:
-            dt = item['t'] - track_samples[idx_s - 1]['t']
-            dist = math.hypot(f_cur[0] - f_prev[0], f_cur[1] - f_prev[1])
-        else:
-            continue
-        if 0.04 <= dt <= 0.75:
-            if dist / dt > 12:
-                smooth_speed = 0.0
-                continue
-            inst_kmh = 0.0 if (dist / dt) * 3.6 < 0.45 else (dist / dt) * 3.6
-            smooth_speed = smooth_speed * 0.5 + inst_kmh * 0.5
-            item['speed_kmh'] = round(smooth_speed, 1)
-
     if not samples:
         raise ValueError('Video could not be decoded.')
     summary = summarize_angles(values)
     from .movement import summarize_movement
     _, jump_intervals = _jump_events(vertical_samples, player_height_cm=player_height_cm)
     movement = summarize_movement(ground_samples, court=court, airborne_intervals=jump_intervals, duration_seconds=metadata.get('duration_seconds')) if transform is not None else {'available': False, 'reason': 'Calibrate the four court corners to estimate distance and speed.'}
+    from .movement import speed_series
+    by_time = dict(speed_series(ground_samples, court, jump_intervals))
+    for item in track_samples:
+        # t is stored to millisecond precision, while decoded timestamps may be fractional.
+        item['speed_kmh'] = None
+    rounded_speeds = {round(t, 3): v for t, v in by_time.items()}
+    for item in track_samples:
+        velocity = rounded_speeds.get(item['t'])
+        item['speed_kmh'] = round(velocity*3.6, 1) if velocity is not None else None
     jump = estimate_jumps(vertical_samples, player_height_cm=player_height_cm)
     payload = {'movement': movement, 'jump': jump, 'shuttle_speed': {'available': False, 'reason': 'Requires a dedicated shuttle detector and calibrated multi-camera or sensor measurements for reliable 3D speed.'}, 'source': 'backend', 'model': 'Shuttle Sense Pose Analysis', 'validated': False, 'calibration_required': False, 'sampled_frames': samples, 'pose_frames': detected, 'multi_person_frames': multi_person, 'pose_detection_percent': round(detected / samples * 100, 1), 'joint_angles': summary, 'track': track_samples, 'limitations': 'Fixed camera recommended. When multiple people are detected, the primary player is tracked. Court distance, speed, and jump height are estimates affected by foot visibility, camera distortion, and calibration. No shuttle-speed measurements.', 'message': 'Pose analysis complete.' if detected else 'No person detected. Use a clear, well-lit full-body video.'}
-    payload['analysis_version'] = '2.1'
+    payload['analysis_version'] = '2.2'
     payload['score_method'] = 'Heuristic practice summary; not a validated skill rating.'
     payload['overall_score'] = compute_session_score(payload)
     return metadata, payload
@@ -615,25 +616,14 @@ def tracked_video_path(source_path):
     return p.with_name(f'{p.stem}.tracked.mp4')
 
 
-def _catmull_rom(p0, p1, p2, p3, t):
-    t2 = t * t
-    t3 = t2 * t
-    return 0.5 * (
-        (2.0 * p1)
-        + (-p0 + p2) * t
-        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
-        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
-    )
-
-
 def _interpolate_track_sample(track, idx, t_sec):
-    """Smooth Catmull-Rom keypoint interpolation between neighboring tracked samples near t_sec."""
+    """Bounded linear keypoint interpolation between neighboring tracked samples near t_sec."""
     if not track:
         return idx, None
     while idx + 1 < len(track) and track[idx + 1]['t'] <= t_sec:
         idx += 1
     cur = track[idx]
-    if abs(cur['t'] - t_sec) > 0.45 and (idx + 1 >= len(track) or abs(track[idx + 1]['t'] - t_sec) > 0.45):
+    if abs(cur['t'] - t_sec) > 0.15 and (idx + 1 >= len(track) or abs(track[idx + 1]['t'] - t_sec) > 0.15):
         return idx, None
     nxt = track[idx + 1] if idx + 1 < len(track) else None
     if nxt is not None and 0.0 < (nxt['t'] - cur['t']) <= 0.35 and cur['t'] <= t_sec <= nxt['t']:
@@ -644,15 +634,15 @@ def _interpolate_track_sample(track, idx, t_sec):
         pkp, ckp, nkp, n2kp = prev_s.get('kp') or {}, cur.get('kp') or {}, nxt.get('kp') or {}, next2_s.get('kp') or {}
         for k, cv in ckp.items():
             nv = nkp.get(k)
-            if nv is not None and cv[2] >= 0.12 and nv[2] >= 0.12:
+            if nv is not None and cv[2] >= 0.5 and nv[2] >= 0.5:
                 pv = pkp.get(k)
                 n2v = n2kp.get(k)
-                p0x = pv[0] if (pv is not None and pv[2] >= 0.12) else cv[0]
-                p0y = pv[1] if (pv is not None and pv[2] >= 0.12) else cv[1]
-                p3x = n2v[0] if (n2v is not None and n2v[2] >= 0.12) else nv[0]
-                p3y = n2v[1] if (n2v is not None and n2v[2] >= 0.12) else nv[1]
-                ix = max(0.0, min(1.0, _catmull_rom(p0x, cv[0], nv[0], p3x, alpha)))
-                iy = max(0.0, min(1.0, _catmull_rom(p0y, cv[1], nv[1], p3y, alpha)))
+                p0x = pv[0] if (pv is not None and pv[2] >= 0.5) else cv[0]
+                p0y = pv[1] if (pv is not None and pv[2] >= 0.5) else cv[1]
+                p3x = n2v[0] if (n2v is not None and n2v[2] >= 0.5) else nv[0]
+                p3y = n2v[1] if (n2v is not None and n2v[2] >= 0.5) else nv[1]
+                ix = cv[0] + (nv[0]-cv[0])*alpha
+                iy = cv[1] + (nv[1]-cv[1])*alpha
                 kp[k] = [ix, iy, min(cv[2], nv[2])]
             else:
                 kp[k] = cv
@@ -666,7 +656,10 @@ def _interpolate_track_sample(track, idx, t_sec):
             spd = spd + (nxt['speed_kmh'] - spd) * alpha
         elif nxt.get('speed_kmh') is not None and alpha >= 0.5:
             spd = nxt.get('speed_kmh')
-        return idx, {'kp': kp, 'knee': knee, 'speed_kmh': spd}
+        elbow = cur.get('elbow')
+        if elbow is not None and nxt.get('elbow') is not None:
+            elbow += (nxt['elbow']-elbow)*alpha
+        return idx, {'kp': kp, 'knee': knee, 'elbow': elbow, 'speed_kmh': spd}
     return idx, cur
 
 
@@ -752,12 +745,16 @@ def render_tracked_video(source_path, out_path, track, calibration=None, court='
                     kp = sample['kp']
                     def pt(jid):
                         v = kp.get(jid)
-                        return (int(round(v[0] * target_w)), int(round(v[1] * target_h))) if (v and v[2] >= 0.12) else None
+                        return (int(round(v[0] * target_w)), int(round(v[1] * target_h))) if (v and v[2] >= 0.5) else None
 
                     l_ank, r_ank = pt('27'), pt('28')
                     if l_ank and r_ank:
                         foot_mid = ((l_ank[0] + r_ank[0]) // 2, (l_ank[1] + r_ank[1]) // 2)
+                        if trail and (t_sec-trail[-1][0]>.35 or math.hypot(foot_mid[0]-trail[-1][1][0],foot_mid[1]-trail[-1][1][1])>target_w*.15):
+                            trail=[]
                         trail.append((t_sec, foot_mid))
+                    else:
+                        trail=[]
                     trail = [(ts, xy) for ts, xy in trail if t_sec - ts <= 1.8]
                     for i in range(1, len(trail)):
                         cv2.line(frame, trail[i - 1][1], trail[i][1], (140, 242, 211), 3, cv2.LINE_AA)
@@ -788,6 +785,15 @@ def render_tracked_video(source_path, out_path, track, calibration=None, court='
                         ty = max(36, head[1] - 10)
                         cv2.rectangle(frame, (tx, ty - 18), (min(target_w - 6, tx + len(tag) * 7 + 14), ty + 4), (30, 37, 13), -1)
                         cv2.putText(frame, tag, (tx + 6, ty - 3), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (140, 242, 211), 1, cv2.LINE_AA)
+
+                    for label, value, joint in [('Knee', sample.get('knee'), pt('25') or pt('26')), ('Elbow', sample.get('elbow'), pt('13') or pt('14'))]:
+                        if value is not None and math.isfinite(value) and joint:
+                            text = f'{label} {value:.0f} deg'
+                            x, y = max(4,min(target_w-125,joint[0]+10)), max(20,min(target_h-10,joint[1]))
+                            cv2.rectangle(frame,(x,y-17),(x+120,y+5),(30,37,13),-1)
+                            cv2.putText(frame,text,(x+4,y),cv2.FONT_HERSHEY_SIMPLEX,.45,(255,232,102),1,cv2.LINE_AA)
+                else:
+                    trail=[]
 
                 cv2.rectangle(frame, (10, 10), (212, 34), (30, 37, 13), -1)
                 cv2.putText(frame, 'STICK + TRAIL | ANGLES', (16, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 232, 102), 1, cv2.LINE_AA)

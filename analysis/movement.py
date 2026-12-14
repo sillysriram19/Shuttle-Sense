@@ -111,6 +111,50 @@ def _compute_court_zones(samples, court, duration_seconds=None):
     return zones, [[round(value, 6) for value in row] for row in grid]
 
 
+def estimate_velocity(samples, min_duration=.8):
+    """Robust velocity over a sustained window, not the sum of jittery steps."""
+    from statistics import median
+    if len(samples) < 5 or samples[-1][0]-samples[0][0] < min_duration:
+        return None
+    if any(not all(math.isfinite(v) for v in p) for p in samples):
+        return None
+    if any(not 0 < b[0]-a[0] <= .35 for a, b in zip(samples, samples[1:])):
+        return None
+    slopes = [( (b[1]-a[1])/(b[0]-a[0]), (b[2]-a[2])/(b[0]-a[0]))
+              for i, a in enumerate(samples) for b in samples[i+1:] if b[0]-a[0] >= .25]
+    if not slopes:
+        return None
+    vx, vy = median(p[0] for p in slopes), median(p[1] for p in slopes)
+    x0 = median(x-vx*t for t, x, y in samples)
+    y0 = median(y-vy*t for t, x, y in samples)
+    errors = sorted(math.hypot(x-(x0+vx*t), y-(y0+vy*t)) for t, x, y in samples)
+    # A noisy/nonlinear trajectory cannot support a precise speed tag.
+    if errors[min(len(errors)-1, int(.9*len(errors)))] > .25:
+        return None
+    speed = math.hypot(vx, vy)
+    return None if speed > 12 else 0. if speed < .15 else speed
+
+
+def speed_series(samples, court=None, airborne_intervals=None):
+    width = 5.18 if court == 'singles' else 6.10
+    bounded = [(t, x, y) if all(math.isfinite(v) for v in (t, x, y)) and
+               (court is None or 0 <= x <= width and 0 <= y <= 13.4)
+               else (t, float('nan'), float('nan')) for t, x, y in samples]
+    cleaned = _filter_airborne_and_spikes(bounded, airborne_intervals)
+    window, output = [], []
+    for sample in cleaned:
+        t, x, y = sample
+        if not all(math.isfinite(v) for v in sample):
+            window=[];output.append((t, None));continue
+        if window and (t <= window[-1][0] or t-window[-1][0] > .35):
+            window=[]
+        window.append(sample)
+        while window and t-window[0][0] > 1.000001:
+            window.pop(0)
+        output.append((t, estimate_velocity(window)))
+    return output
+
+
 def summarize_movement(samples, court=None, airborne_intervals=None, duration_seconds=None):
     # Never smooth off-court points back into the court or clamp them to edges.
     if court in ('singles', 'doubles'):
@@ -150,17 +194,20 @@ def summarize_movement(samples, court=None, airborne_intervals=None, duration_se
         anchor = (timestamp, x, y)
     if not accepted:
         return {'available': False, 'reason': 'Insufficient continuous, visible ground-position samples.'}
+    speeds = [v for _, v in speed_series(samples, court, airborne_intervals) if v is not None]
     payload = {
         'available': True,
         'distance_m': round(distance, 2),
         'average_speed_mps': round(distance / tracked_seconds, 2),
-        'peak_speed_mps': round(peak, 2),
+        'peak_speed_mps': round(max(speeds), 2) if speeds else None,
+        'peak_speed_method': 'Fastest robust velocity across a continuous 0.8-1.0 second window',
+        'speed_windows': len(speeds),
         'average_speed_kmh': round(distance / tracked_seconds * 3.6, 2),
         'tracked_seconds': round(tracked_seconds, 2),
         'accepted_intervals': accepted,
         'rejected_intervals': rejected,
         'reliability': 'Estimated, not accuracy-validated',
-        'method': 'Multi-line court homography; heel-toe ground contact; jump-parallax masked; Hampel spike filter; 0.4s windows.',
+        'method': 'Court homography; visible foot projection; jump masking; spike rejection; distance over 0.4s intervals; robust sustained-window top speed.',
     }
     zones, heatmap = _compute_court_zones(cleaned, court, duration_seconds)
     if zones is not None:

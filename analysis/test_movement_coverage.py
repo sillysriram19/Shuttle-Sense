@@ -35,3 +35,32 @@ class CourtCoverageTests(SimpleTestCase):
             [(0, 0, 0), (.1, 6, 13), (.2, float('nan'), 0)], 'doubles')
         self.assertIsNone(zones)
         self.assertIsNone(grid)
+
+class SustainedSpeedTests(SimpleTestCase):
+    def test_known_two_metres_per_second_motion(self):
+        from .movement import speed_series
+        samples = [(i*.1, 1+2*i*.1, 3) for i in range(21)]
+        speeds = [v for _, v in speed_series(samples, 'doubles') if v is not None]
+        self.assertTrue(speeds)
+        self.assertAlmostEqual(speeds[-1], 2, delta=.03)
+        self.assertLessEqual(max(speeds), 2.05)
+
+    def test_stationary_jitter_does_not_become_running_speed(self):
+        from .movement import speed_series
+        samples = [(i*.1, 3+(.03 if i%2 else -.03), 4) for i in range(31)]
+        speeds = [v for _, v in speed_series(samples, 'doubles') if v is not None]
+        self.assertTrue(speeds)
+        self.assertEqual(max(speeds), 0)
+
+    def test_short_fragment_has_no_top_speed(self):
+        from .movement import summarize_movement
+        result = summarize_movement([(0, 1, 3), (.2, 1.2, 3), (.4, 1.4, 3)], 'doubles')
+        self.assertTrue(result['available'])
+        self.assertIsNone(result['peak_speed_mps'])
+
+    def test_gap_and_jump_mask_do_not_generate_a_speed(self):
+        from .movement import speed_series
+        samples = [(i*.1, 3, 3) for i in range(11)] + [(3+i*.1, 3, 10) for i in range(11)]
+        speeds = [v for _, v in speed_series(samples, 'doubles', [(3.1, 3.9)]) if v is not None]
+        self.assertTrue(speeds)
+        self.assertEqual(max(speeds), 0)

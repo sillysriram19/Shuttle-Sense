@@ -788,7 +788,7 @@ function dampKeypoints(cur,target,dtSec){
   const out={};
   for(const k of Object.keys(target)){
     const t=target[k],c=cur[k];
-    if(c&&t[2]>=0.12&&c[2]>=0.12){
+    if(c&&t[2]>=0.5&&c[2]>=0.5){
       out[k]=[c[0]+(t[0]-c[0])*alpha,c[1]+(t[1]-c[1])*alpha,t[2]];
     }else{
       out[k]=[...t];
@@ -836,7 +836,7 @@ function drawTrackedOverlay(ctx,w,h,{kp,trail,detail=true,kneeDeg=null,elbowDeg=
     drawCornerOverlay(ctx,w,h,points,dragIdx,court,true);
   }
   if(kp){
-    const pt=id=>kp[id]&&kp[id][2]>=0.12?[kp[id][0]*w,kp[id][1]*h]:null;
+    const pt=id=>kp[id]&&kp[id][2]>=0.5?[kp[id][0]*w,kp[id][1]*h]:null;
     if(detail&&Array.isArray(trail)&&trail.length>1){
       ctx.save();
       ctx.strokeStyle='rgba(211,242,140,0.72)';
@@ -914,7 +914,7 @@ function drawTrackedOverlay(ctx,w,h,{kp,trail,detail=true,kneeDeg=null,elbowDeg=
     const speedAnchor=head||neck||pt('23')||pt('24');
     if(detail&&speedAnchor){
       const tag=Number.isFinite(speedKmh)?`${speedKmh.toFixed(1)} km/h`:
-        (points.length===4?'Speed: waiting for visible feet':'Speed: mark 4 court corners');
+        (points.length===4?'Speed: need 1 s of stable tracking':'Speed: mark 4 court corners');
       const fPx=Math.max(12,Math.round(w/54));
       ctx.font=`600 ${fPx}px sans-serif`;
       const tw=ctx.measureText(tag).width+16,th=fPx+10;
@@ -948,7 +948,7 @@ function interpolateTrackAtTime(track,tSec){
     if(track[mid].t<=tSec)lo=mid;else hi=mid-1;
   }
   const cur=track[lo],nxt=lo+1<track.length?track[lo+1]:null;
-  if(Math.abs(cur.t-tSec)>0.45&&(!nxt||Math.abs(nxt.t-tSec)>0.45))return null;
+  if(Math.abs(cur.t-tSec)>0.15&&(!nxt||Math.abs(nxt.t-tSec)>0.15))return null;
   let sample=cur;
   if(nxt&&cur.t<=tSec&&tSec<=nxt.t&&(nxt.t-cur.t)>0&&(nxt.t-cur.t)<=0.35){
     const alpha=(tSec-cur.t)/(nxt.t-cur.t);
@@ -957,11 +957,11 @@ function interpolateTrackAtTime(track,tSec){
     const kp={};
     for(const k of Object.keys(cur.kp||{})){
       const cv=cur.kp[k],nv=nxt.kp?.[k];
-      if(nv&&cv[2]>=0.12&&nv[2]>=0.12){
+      if(nv&&cv[2]>=0.5&&nv[2]>=0.5){
         const pv=prevS.kp?.[k],n2v=next2S.kp?.[k];
-        const p0x=pv&&pv[2]>=0.12?pv[0]:cv[0],p0y=pv&&pv[2]>=0.12?pv[1]:cv[1];
-        const p3x=n2v&&n2v[2]>=0.12?n2v[0]:nv[0],p3y=n2v&&n2v[2]>=0.12?n2v[1]:nv[1];
-        kp[k]=[Math.max(0,Math.min(1,catmullRom(p0x,cv[0],nv[0],p3x,alpha))),Math.max(0,Math.min(1,catmullRom(p0y,cv[1],nv[1],p3y,alpha))),Math.min(cv[2],nv[2])];
+        const p0x=pv&&pv[2]>=0.5?pv[0]:cv[0],p0y=pv&&pv[2]>=0.5?pv[1]:cv[1];
+        const p3x=n2v&&n2v[2]>=0.5?n2v[0]:nv[0],p3y=n2v&&n2v[2]>=0.5?n2v[1]:nv[1];
+        kp[k]=[cv[0]+(nv[0]-cv[0])*alpha,cv[1]+(nv[1]-cv[1])*alpha,Math.min(cv[2],nv[2])];
       }else{
         kp[k]=cv;
       }
@@ -973,46 +973,58 @@ function interpolateTrackAtTime(track,tSec){
   }
   const trail=[];
   for(let i=lo;i>=0&&tSec-track[i].t<=1.8;i--){
+    if(i<lo&&track[i+1].t-track[i].t>0.35)break;
     const kp=track[i].kp;
     const lA=kp?.['27'],rA=kp?.['28'];
     const foot=visibleTrailFoot(kp);
-    if(foot)trail.push(foot);
+    if(foot){if(trail.length&&Math.hypot(foot[0]-trail[trail.length-1][0],foot[1]-trail[trail.length-1][1])>.15)break;trail.push(foot);}else break;
   }
   trail.reverse();
   return {kp:sample.kp,kneeDeg:sample.knee,elbowDeg:sample.elbow,speedKmh:sample.speed_kmh,trail};
 }
 
+function appendPlayerHint(form,kp){
+  const hips=[kp?.['23'],kp?.['24']];
+  if(hips.every(p=>p&&p[2]>=.5)){
+    const center=[(hips[0][0]+hips[1][0])/2,(hips[0][1]+hips[1][1])/2];
+    if(center.every(v=>v>=0&&v<=1))form.append('previous_center',JSON.stringify(center));
+  }
+}
+
 function visibleTrailFoot(kp){
-  const feet=[kp?.['27'],kp?.['28']].filter(p=>p&&p[2]>=0.15);
+  const feet=[kp?.['27'],kp?.['28']].filter(p=>p&&p[2]>=0.5);
   return feet.length?[feet.reduce((n,p)=>n+p[0],0)/feet.length,feet.reduce((n,p)=>n+p[1],0)/feet.length]:null;
 }
 
 function pushSmoothTrailPoint(trail,rawX,rawY){
   const last=trail.length?trail[trail.length-1]:null;
-  const pt=last?[last[0]*0.45+rawX*0.55,last[1]*0.45+rawY*0.55]:[rawX,rawY];
+  if(last&&Math.hypot(rawX-last[0],rawY-last[1])>.15)trail.length=0;
+  const pt=[rawX,rawY];
   trail.push(pt);
   if(trail.length>30)trail.shift();
 }
 
-function updateArcSpeedKmh(samples,nowT,footM,prevKmh=0){
-  if(!Array.isArray(footM)||!footM.every(Number.isFinite)||!Number.isFinite(nowT))return null;
-  let last=samples.length?samples[samples.length-1]:null;
+function updateArcSpeedKmh(samples,nowT,footM,prevKmh=null){
+  if(!Array.isArray(footM)||footM.length!==2||!footM.every(Number.isFinite)||!Number.isFinite(nowT)){samples.length=0;return null;}
+  const last=samples.at(-1);
   if(last&&nowT===last[0])return prevKmh;
-  if(last&&(nowT<last[0]||nowT-last[0]>1.5)){samples.length=0;last=null;}
-  const fx=last?last[1]*0.45+footM[0]*0.55:footM[0];
-  const fy=last?last[2]*0.45+footM[1]*0.55:footM[1];
-  samples.push([nowT,fx,fy]);
-  while(samples.length>2&&nowT-samples[1][0]>0.55)samples.shift();
-  if(samples.length<2)return null;
-  let dist=0;
-  for(let i=1;i<samples.length;i++){
-    const step=Math.hypot(samples[i][1]-samples[i-1][1],samples[i][2]-samples[i-1][2]);
-    if(step>=0.025)dist+=step;
+  if(last&&(nowT<last[0]||nowT-last[0]>.35))samples.length=0;
+  samples.push([nowT,...footM]);
+  while(samples.length&&nowT-samples[0][0]>1.000001)samples.shift();
+  if(samples.length<5||nowT-samples[0][0]<.8)return null;
+  const median=values=>{values.sort((a,b)=>a-b);const i=values.length>>1;return values.length%2?values[i]:(values[i-1]+values[i])/2;};
+  const xs=[],ys=[];
+  for(let i=0;i<samples.length;i++)for(let j=i+1;j<samples.length;j++){
+    const a=samples[i],b=samples[j],dt=b[0]-a[0];
+    if(dt>=.25){xs.push((b[1]-a[1])/dt);ys.push((b[2]-a[2])/dt);}
   }
-  const dt=samples[samples.length-1][0]-samples[0][0];
-  if(dt<0.1)return prevKmh;
-  const rawKmh=dist<0.03?0:Math.min(32,(dist/dt)*3.6);
-  return prevKmh*0.45+rawKmh*0.55;
+  if(!xs.length)return null;
+  const vx=median(xs),vy=median(ys);
+  const x0=median(samples.map(([t,x])=>x-vx*t)),y0=median(samples.map(([t,x,y])=>y-vy*t));
+  const errors=samples.map(([t,x,y])=>Math.hypot(x-x0-vx*t,y-y0-vy*t)).sort((a,b)=>a-b);
+  const speed=Math.hypot(vx,vy);
+  if(errors[Math.min(errors.length-1,Math.floor(errors.length*.9))]>.25||speed>12)return null;
+  return speed<.15?0:speed*3.6;
 }
 
 function attachTrackedVideoPlayer({video,canvas,getTrack,getPoints,getCourt,getMode}){
@@ -1059,11 +1071,12 @@ function attachTrackedVideoPlayer({video,canvas,getTrack,getPoints,getCourt,getM
     st.busy=true;
     try{
       const frameTime=video.currentTime||0;
-      const maxW=512;
+      const maxW=640;
       const {blob,hasScene}=await captureVideoSample(video,maxW,0.78);
       if(!blob||!hasScene)return;
       const form=new FormData();
       form.append('frame',blob,'frame.jpg');
+      appendPlayerHint(form,st.targetKp);
       const court=getCourt?.()||'doubles';
       form.append('court',court);
       const pts=getPoints?.()||[];
@@ -1073,6 +1086,7 @@ function attachTrackedVideoPlayer({video,canvas,getTrack,getPoints,getCourt,getM
       }
       st.abort=new AbortController();
       const res=await api.detectPose(form,st.abort.signal);
+      if(Math.abs((video.currentTime||0)-frameTime)>0.4)return;
       if(res?.detected&&res.keypoints){
         st.missCount=0;
         st.targetKp=res.keypoints;
@@ -1084,7 +1098,7 @@ function attachTrackedVideoPlayer({video,canvas,getTrack,getPoints,getCourt,getM
         const foot=visibleTrailFoot(res.keypoints);
         if(foot){
           const vidT=frameTime;
-          if(Math.abs(vidT-st.lastT)>2.0){st.trail=[];st.footSamples=[];}
+          if(Math.abs(vidT-st.lastT)>.35){st.trail=[];st.footSamples=[];}
           st.lastT=vidT;
           pushSmoothTrailPoint(st.trail,...foot);
         }
@@ -1199,7 +1213,7 @@ async function pollLiveTracking(){
     const t0=performance.now();
     try{
       const frameTime=video.currentTime||0;
-      const maxW=512;
+      const maxW=640;
       const {blob,hasScene}=await captureVideoSample(v,maxW,0.78);
       if(!hasScene){
         if(!liveState.blankSince)liveState.blankSince=Date.now();
@@ -1217,6 +1231,7 @@ async function pollLiveTracking(){
       if(liveState.stickMode!=='off'&&blob){
         const form=new FormData();
         form.append('frame',blob,'live.jpg');
+        appendPlayerHint(form,liveState.targetKp);
         form.append('court',liveState.court||'doubles');
         if(liveState.points.length===4&&v.videoWidth){
           const scale=Math.min(1,maxW/v.videoWidth);
@@ -1493,7 +1508,7 @@ function updateJobStatus(){
       let moveHtml='<p class="notice">Want to see how far and how fast you ran? Click <strong>Mark court</strong> and check again.</p>';
       if(m?.available){
         const avgKmh=(m.average_speed_kmh??(m.average_speed_mps*3.6)).toFixed(1);
-        const peakKmh=(m.peak_speed_mps*3.6).toFixed(1);
+        const peakKmh=Number.isFinite(m.peak_speed_mps)?(m.peak_speed_mps*3.6).toFixed(1):null;
         const lengths=(m.distance_m/13.4).toFixed(1);
         let coverageHtml='';
         if(m.zones&&Array.isArray(m.heatmap)){
@@ -1512,7 +1527,7 @@ function updateJobStatus(){
           const quality=timed?`${m.zones.valid_seconds} s of valid court tracking · ${m.zones.coverage_percent}% of video duration`:'Older frame-count estimate. Click Check video again to recalculate time in zones.';
           coverageHtml=`<div class="coverage-card">${svg}<div class="zone-bars"><strong>Estimated time on court</strong>${bars}<p class="muted">Brighter cells = more ${timed?'tracked time':'tracked frames'}. Cyan dashed line = net. Back = near either baseline; left/right follow the diagram, not your body.</p><p class="muted">${escape(quality)}</p><p class="muted">Percentages exclude missing, airborne, off-court and implausible tracking intervals. Near net: within 2.3 m of net; middle: 2.3–4.5 m; back: beyond 4.5 m. Confirm all four court corners and the selected player before relying on this estimate.</p></div></div>`;
         }
-        moveHtml=`<div class="movement-summary"><div><small>Distance run</small><strong>${escape(String(m.distance_m))} m</strong><small style="margin:6px 0 0">~${escape(lengths)} court lengths</small></div><div><small>Average speed</small><strong>${escape(avgKmh)} km/h</strong></div><div><small>Top speed</small><strong>${escape(peakKmh)} km/h</strong></div></div>${coverageHtml}`;
+        moveHtml=`<div class="movement-summary"><div><small>Distance run</small><strong>${escape(String(m.distance_m))} m</strong><small style="margin:6px 0 0">~${escape(lengths)} court lengths</small></div><div><small>Average speed</small><strong>${escape(avgKmh)} km/h</strong></div><div><small>Top speed (~1 s estimate)</small><strong>${peakKmh!==null?`${escape(peakKmh)} km/h`:"Insufficient tracking"}</strong></div></div>${coverageHtml}`;
       }else if(s.calibration?.points?.length===4&&m?.reason){
         moveHtml='<p class="notice">We could not see your feet clearly enough to measure running distance. Try filming from higher up.</p>';
       }
