@@ -1,4 +1,4 @@
-export function showAuthScreen({connection,onAuthenticate,onRetry}){
+export function showAuthScreen({connection,onAuthenticate}){
   const form=document.querySelector('#entry-form');
   const status=document.querySelector('#entry-status');
   const submit=document.querySelector('#entry-submit');
@@ -16,5 +16,4 @@ export function showAuthScreen({connection,onAuthenticate,onRetry}){
     finally{submit.disabled=false;toggle.disabled=false;}
   };
   document.querySelector('#entry-show-password').onclick=()=>{const input=form.elements.password;input.type=input.type==='password'?'text':'password';document.querySelector('#entry-show-password').textContent=input.type==='password'?'Show':'Hide';};
-  document.querySelector('#entry-retry').onclick=onRetry;
 }

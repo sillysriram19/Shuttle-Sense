@@ -22,7 +22,10 @@ def court_homography(points, court='doubles'):
     if court not in ['singles', 'doubles']:
         raise ValueError('Unknown court type.')
     width = 5.18 if court == 'singles' else 6.10
-    return cv2.getPerspectiveTransform(corners, np.float32([[0, 0], [width, 0], [width, 13.4], [0, 13.4]]))
+    matrix = cv2.getPerspectiveTransform(corners, np.float32([[0, 0], [width, 0], [width, 13.4], [0, 13.4]]))
+    if not np.isfinite(matrix).all() or abs(float(np.linalg.det(matrix))) < 1e-12:
+        raise ValueError('Degenerate court perspective transform.')
+    return matrix
 
 def movement_metrics(samples):
     """Ground-plane metre coordinates only; timestamps in seconds."""

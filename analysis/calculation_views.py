@@ -20,4 +20,4 @@ def calculate(request):
     data.is_valid(raise_exception=True)
     values = data.validated_data
     jump = jump_height(values['flight_seconds'])
-    return Response({'source': 'backend', 'jump_height_cm': jump['height_m'] * 100, 'energy_j': kinetic_energy(values['mass_g']/1000, values['speed_mps']), 'assumption': jump['assumption'], 'reliability': 'Estimate from manually entered inputs; not a measurement from video.'})
+    return Response({'source': 'backend', 'jump_height_cm': jump['height_m'] * 100, 'jump_height_in': jump['height_m'] * 39.3700787, 'energy_j': kinetic_energy(values['mass_g']/1000, values['speed_mps']), 'assumption': jump['assumption'], 'reliability': 'Estimate from manually entered inputs; not a measurement from video.'})

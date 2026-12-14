@@ -60,3 +60,39 @@ class PlayerProfile(models.Model):
     years_playing = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MaxValueValidator(100)])
     height_cm = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True, validators=[MinValueValidator(30), MaxValueValidator(300)])
     weight_kg = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True, validators=[MinValueValidator(10), MaxValueValidator(400)])
+
+
+class DailyGoal(models.Model):
+    """Player daily fitness and practice reminder (steps, running, court time, etc.)."""
+
+    CATEGORY_CHOICES = [
+        ('steps', 'Steps count'),
+        ('running', 'Running'),
+        ('court_time', 'Court practice'),
+        ('jumping', 'Jump / agility'),
+        ('custom', 'Custom'),
+    ]
+    DEFAULT_UNITS = {
+        'steps': 'steps',
+        'running': 'km',
+        'court_time': 'min',
+        'jumping': 'reps',
+        'custom': 'units',
+    }
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='daily_goals')
+    date = models.DateField(default=date.today)
+    category = models.CharField(max_length=24, choices=CATEGORY_CHOICES, default='steps')
+    title = models.CharField(max_length=100)
+    note = models.CharField(max_length=120, blank=True)
+    unit = models.CharField(max_length=20, blank=True)
+    target_value = models.FloatField(default=1, validators=[MinValueValidator(0.01)])
+    current_value = models.FloatField(default=0, validators=[MinValueValidator(0)])
+    reminder_time = models.TimeField(default='08:00')
+    is_active = models.BooleanField(default=True)
+    last_reminded_date = models.DateField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['reminder_time', '-created_at']

@@ -86,3 +86,14 @@ Tests cover physical units, invalid flight-time inputs, movement with irregular 
 Calibrated movement: session calibration maps four ordered court corners (near left, near right, far right, far left) to court metres. The pose pipeline projects visible foot midpoints, uses decoded frame timestamps, samples one-person frames and rejects gaps, off-court positions and implausible jumps. Short-window aggregation and a noise threshold reduce drift but do not establish measurement accuracy. Results are estimates; occlusion, jumping, lens distortion and person changes can invalidate them. Validate against known distances before relying on measurements. A dedicated shuttle detector, 3D geometry or measurement sensor is still required for shuttle speed. Changing court/calibration clears previous results and permits reprocessing.
 
 The public landing page opens before the workspace, with responsive layout, animated court illustration, reveal transitions and reduced-motion support. Sign-in remains required for account and recording endpoints.
+
+
+## Analysis reliability and efficiency update
+
+New analyses use version 2.1. Court coverage integrates elapsed time across valid in-court segments rather than counting frames; missing, airborne, off-court and implausible segments receive no dwell time. Heatmap cells store seconds and the UI shows usable tracking duration. Existing recordings can be reanalysed with **Check video**; saved historical results are not silently rewritten.
+
+Angle summaries retain extrema and add median and 5th/95th percentiles. The heuristic practice score uses these percentiles to reduce single-frame outlier influence and gives no default angle points when joints are unobserved. It is not a validated skill rating. Jump height requires measured profile height; jump interval masking still uses a body-scale assumption when height is absent and is not ground-truth contact detection.
+
+Live court transforms are cached by calibration coordinates and court type, without caching recordings or pose responses. Jump baseline windows use timestamp lookup rather than full-video scans for every sample. Frontend requests enforce deadlines through response-body downloads, combine caller cancellation with timeout, and reject pagination cycles. Background refreshes share in-flight requests and avoid reloading reminders on every analysis poll. MediaPipe resources close explicitly at process exit.
+
+These changes pass automated regression tests and synthetic checks. Real tracking accuracy, identity stability, jump measurements, and court calibration still require comparison with labelled real footage and independent measurements.

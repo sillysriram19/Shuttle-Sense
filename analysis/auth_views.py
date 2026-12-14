@@ -3,6 +3,7 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from .models import PlayerProfile
 from .profile_serializer import PlayerProfileSerializer
@@ -15,9 +16,38 @@ from django.views.decorators.http import require_GET, require_POST, require_http
 def identity_data(request):
     user = request.user
     details = PlayerProfile.objects.filter(user=user).first() if user.is_authenticated else None
+    profile_choices = {
+        **{
+            name: [[value, label] for value, label in PlayerProfile._meta.get_field(name).choices]
+            for name in ('dominant_hand', 'skill_level', 'preferred_format')
+        },
+        'phone_codes': [
+            ['+91', 'India (+91)'],
+            ['+1', 'USA / Canada (+1)'],
+            ['+44', 'UK (+44)'],
+            ['+61', 'Australia (+61)'],
+            ['+65', 'Singapore (+65)'],
+            ['+60', 'Malaysia (+60)'],
+            ['+81', 'Japan (+81)'],
+            ['+82', 'South Korea (+82)'],
+            ['+86', 'China (+86)'],
+            ['+971', 'UAE (+971)'],
+            ['+49', 'Germany (+49)'],
+            ['+33', 'France (+33)'],
+        ],
+    } if user.is_authenticated else {}
+    profile_complete = bool(
+        user.is_authenticated
+        and user.first_name.strip()
+        and user.last_name.strip()
+        and user.email.strip()
+        and details
+        and details.phone.strip()
+        and details.date_of_birth
+    )
     return {
         'authenticated': user.is_authenticated,
-        'user': {'username': user.get_username(), 'name': user.get_full_name() or user.get_username(), 'first_name': user.first_name, 'last_name': user.last_name, 'email': user.email, 'joined_at': user.date_joined.isoformat(), 'role': 'administrator' if user.is_staff else 'coach' if user.assigned_players.exists() else 'player', 'details': PlayerProfileSerializer(details).data if details else {}} if user.is_authenticated else None,
+        'user': {'username': user.get_username(), 'name': user.get_full_name() or user.get_username(), 'first_name': user.first_name, 'last_name': user.last_name, 'email': user.email, 'joined_at': user.date_joined.isoformat(), 'role': 'administrator' if user.is_staff else 'coach' if user.assigned_players.exists() else 'player', 'details': PlayerProfileSerializer(details).data if details else {}, 'profile_choices': profile_choices, 'profile_complete': profile_complete} if user.is_authenticated else None,
         'csrf_token': get_token(request),
     }
 
@@ -103,7 +133,15 @@ def register(request):
         return JsonResponse({'detail': 'Invalid request.'}, status=400)
     if not isinstance(data, dict) or not isinstance(data.get('username'), str) or not isinstance(data.get('password'), str):
         return JsonResponse({'detail': 'Username and password are required.'}, status=400)
-    user = get_user_model()(username=data['username'].strip())
+    username = data['username'].strip()
+    email = ''
+    if '@' in username:
+        try:
+            validate_email(username)
+            email = username
+        except ValidationError:
+            pass
+    user = get_user_model()(username=username, email=email)
     try:
         user.full_clean(exclude=['password'])
         validate_password(data['password'], user)
