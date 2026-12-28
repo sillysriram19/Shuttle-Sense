@@ -1,4 +1,4 @@
-const CACHE='shuttle-sense-public-v1';
+const CACHE='shuttle-sense-public-v4';
 const OFFLINE='/offline.html';
 const PUBLIC_FILES=[OFFLINE,'/icons/icon-192.png','/icons/icon-512.png','/icons/maskable-512.png'];
 self.addEventListener('install',event=>{event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(PUBLIC_FILES)));});

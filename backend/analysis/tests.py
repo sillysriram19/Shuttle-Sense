@@ -37,7 +37,7 @@ class ConnectionTests(TestCase):
         self.assertContains(response, 'id="entry-form"')
         self.assertContains(response, 'Shuttle Sense')
         self.assertContains(response, '/manifest.webmanifest')
-        self.assertContains(response, 'href="/static/theme.css"')
+        self.assertRegex(response.content.decode(), r'href="/static/theme\.css(?:\?[^"]*)?"')
         self.assertContains(response, 'src="/static/theme.js"')
         for path, content_type in [('/manifest.webmanifest', 'application/manifest+json'), ('/sw.js', 'text/javascript'), ('/icons/icon-192.png', 'image/png'), ('/offline.html', 'text/html')]:
             response = self.client.get(path)
@@ -71,6 +71,13 @@ class ConnectionTests(TestCase):
         values = {'phone': '+91 98765 43210', 'date_of_birth': '2000-01-01', 'address_line1': '12 Practice Lane', 'city': 'Hyderabad', 'state': 'Telangana', 'postal_code': '500001', 'country': 'India', 'dominant_hand': 'right', 'skill_level': 'intermediate', 'preferred_format': 'doubles', 'height_cm': '175.5', 'weight_kg': '70.0', 'years_playing': 4, 'club': 'Test club', 'bio': 'Practice goals'}
         response = self.client.patch('/api/auth/profile/', values, content_type='application/json', HTTP_X_CSRFTOKEN=token)
         self.assertEqual(response.status_code, 200, response.content)
+        minimal = self.client.patch(
+            '/api/auth/profile/?form=profile',
+            {'first_name': '', 'last_name': ''},
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(minimal.status_code, 200)
         self.assertEqual(self.client.get('/api/auth/profile/').json()['user']['details']['city'], 'Hyderabad')
         for invalid in [{'height_cm': -2}, {'date_of_birth': '2999-01-01'}, {'skill_level': 'invented'}, {'phone': 'abc'}, {'years_playing': 200}]:
             self.assertEqual(self.client.patch('/api/auth/profile/', invalid, content_type='application/json', HTTP_X_CSRFTOKEN=token).status_code, 400)
@@ -220,7 +227,7 @@ class DailyGoalAndInsightsTests(TestCase):
         me = self.client.get('/api/auth/me/').json()
         self.assertIn('dominant_hand', me['user']['profile_choices'])
         self.assertIn('phone_codes', me['user']['profile_choices'])
-        self.assertFalse(me['user']['profile_complete'])
+        self.assertTrue(me['user']['profile_complete'])
         completed_profile = self.client.patch('/api/auth/profile/', {
             'first_name': 'Sam', 'last_name': 'Player', 'email': 'sam@example.com',
             'phone': '+91 98765 43210', 'date_of_birth': '2000-01-15', 'height_in': 70.0,
@@ -296,6 +303,12 @@ class MultiPersonSelectionTests(TestCase):
         self.assertIsNotNone(score)
         self.assertTrue(1 <= score <= 100)
         self.assertIsNone(compute_session_score({'pose_frames': 0}))
+        self.assertEqual(compute_session_score({'pose_frames': 10, 'pose_detection_percent': 100}), 35)
+        self.assertEqual(compute_session_score({
+            'pose_frames': 10, 'pose_detection_percent': 100,
+            'movement': {'available': True, 'average_speed_mps': 2.2,
+                         'distance_m': 150, 'tracked_percent': 20},
+        }), 40)
 
     def test_estimates_jump_height_in_inches_from_vertical_samples(self):
         from .inference import estimate_jumps
@@ -507,3 +520,317 @@ class MultiPersonSelectionTests(TestCase):
                     __import__('os').unlink(src_path)
         finally:
             shutil.rmtree(tmp_media, ignore_errors=True)
+
+    def test_jump_events_reject_forward_walking_and_detect_true_jump(self):
+        from .inference import _jump_events
+
+        # Walking forward smoothly (feet rise in image y and remain higher) must detect 0 jumps
+        walk = [(i * 0.1, 0.55 - i * 0.008, 0.85 - i * 0.008, 0.42) for i in range(25)]
+        peaks_w, _ = _jump_events(walk, player_height_cm=175.0)
+        self.assertEqual(peaks_w, [])
+
+        # True vertical jump: pre stance -> takeoff -> peak (+25% body lift) -> landing back to stance
+        jump = [(i * 0.1, 0.55, 0.85, 0.42) for i in range(12)]
+        for k, lift in enumerate((0.06, 0.11, 0.12, 0.07)):
+            jump.append((1.2 + k * 0.1, 0.55 - lift, 0.85 - lift, 0.42))
+        for k in range(10):
+            jump.append((1.6 + k * 0.1, 0.55, 0.85, 0.42))
+        peaks_j, _ = _jump_events(jump, player_height_cm=175.0)
+        self.assertEqual(len(peaks_j), 1)
+        self.assertGreater(peaks_j[0], 0.30)
+
+    def test_movement_rejects_impossible_sprint_spike(self):
+        from .movement import summarize_movement
+
+        # Genuine ~3.0 m/s jog across 3 windows plus one impossible >10 m/s jump
+        samples = [(0.0, 2.0, 2.0), (0.45, 2.0, 3.35), (0.90, 2.0, 4.70), (1.35, 2.0, 9.6), (1.80, 2.0, 9.6)]
+        res = summarize_movement(samples, court='doubles')
+        self.assertTrue(res['available'])
+        self.assertLessEqual(res['peak_speed_mps'], 9.5)
+        self.assertIn('p95_speed_mps', res)
+
+    def test_overlay_speed_uses_summary_windows_and_skips_gaps(self):
+        from .inference import _apply_speed_windows
+        from .movement import summarize_movement
+
+        windows = []
+        result = summarize_movement(
+            [(0, 0, 0), (.5, 1, 0), (1, 2, 0), (3, 3, 0), (3.5, 4, 0)],
+            speed_windows=windows,
+        )
+        track = [{'t': .25}, {'t': 2}, {'t': 3.25}]
+        _apply_speed_windows(track, windows)
+        self.assertEqual(result['average_speed_mps'], 2.0)
+        self.assertEqual([sample.get('speed_kmh') for sample in track], [7.2, None, 7.2])
+
+    def test_short_tracking_gap_is_not_counted_as_movement(self):
+        from .movement import summarize_movement
+
+        windows = []
+        result = summarize_movement(
+            [(0, 0, 0), (.2, .4, 0), (.4, .8, 0), (.9, 3, 0), (1.1, 3.4, 0), (1.3, 3.8, 0)],
+            speed_windows=windows,
+            max_sample_gap=.36,
+        )
+        self.assertEqual(result['distance_m'], 1.6)
+        self.assertEqual(result['average_speed_mps'], 2.0)
+        self.assertEqual(result['tracked_seconds'], .8)
+        self.assertIsNone(result['peak_speed_mps'])
+
+    def test_repair_track_swaps_and_pelvis_offset_foot_projection(self):
+        from types import SimpleNamespace
+        from .inference import _project_foot, _repair_track_swaps_and_outliers
+        from .physics import court_homography
+
+        # Swap test: left & right ankles swap places in frame 1 (>70px) and should un-swap cleanly
+        samples = [
+            {'t': 0.0, 'kp': {'27': [0.40, 0.85, 0.99], '28': [0.55, 0.85, 0.99]}},
+            {'t': 0.1, 'kp': {'27': [0.55, 0.85, 0.99], '28': [0.40, 0.85, 0.99]}},
+            {'t': 0.2, 'kp': {'27': [0.41, 0.85, 0.99], '28': [0.56, 0.85, 0.99]}},
+        ]
+        _repair_track_swaps_and_outliers(samples)
+        self.assertLess(samples[1]['kp']['27'][0], 0.45)
+        self.assertGreater(samples[1]['kp']['28'][0], 0.50)
+
+        # Pelvis ground offset test: learn foot offset when both feet visible, then occlude right foot
+        corners = [[100.0, 650.0], [1180.0, 650.0], [920.0, 250.0], [360.0, 250.0]]
+        transform = court_homography(corners, 'doubles')
+        pts = [SimpleNamespace(x=0.5, y=0.6, z=0.0, visibility=0.95) for _ in range(33)]
+        for i in (29, 30, 31, 32):
+            pts[i] = SimpleNamespace(x=0.5, y=650.0 / 720.0, z=0.0, visibility=0.95)
+        hip_state = {'dx': None, 'dy': None}
+        first = _project_foot(pts, {'width': 1280, 'height': 720}, transform, 'doubles', hip_offset_state=hip_state)
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(hip_state['dx'])
+        # Occlude right foot & left toes while keeping hips clear; projection stays centered near 3.05m
+        for i in (28, 30, 31, 32):
+            pts[i] = SimpleNamespace(x=0.2, y=0.2, z=0.0, visibility=0.1)
+        second = _project_foot(pts, {'width': 1280, 'height': 720}, transform, 'doubles', hip_offset_state=hip_state)
+        self.assertIsNotNone(second)
+        self.assertAlmostEqual(second[1], 3.05, places=1)
+
+    def test_doubles_tracks_both_and_locked_target_never_switches(self):
+        from types import SimpleNamespace
+        from .inference import _select_doubles_poses, _select_locked_pose
+        from .serializers import SessionSerializer
+
+        def fake_pose(cx, cy, half=0.06):
+            pts = [SimpleNamespace(x=cx, y=cy, z=0.0, visibility=0.95) for _ in range(33)]
+            pts[0] = SimpleNamespace(x=cx, y=cy - half * 1.4, z=0.0, visibility=0.95)
+            pts[11] = SimpleNamespace(x=cx - half, y=cy - half * 0.6, z=0.0, visibility=0.95)
+            pts[12] = SimpleNamespace(x=cx + half, y=cy - half * 0.6, z=0.0, visibility=0.95)
+            pts[23] = SimpleNamespace(x=cx - half * 0.8, y=cy + half * 0.4, z=0.0, visibility=0.95)
+            pts[24] = SimpleNamespace(x=cx + half * 0.8, y=cy + half * 0.4, z=0.0, visibility=0.95)
+            pts[27] = SimpleNamespace(x=cx - half * 0.5, y=cy + half * 1.5, z=0.0, visibility=0.95)
+            pts[28] = SimpleNamespace(x=cx + half * 0.5, y=cy + half * 1.5, z=0.0, visibility=0.95)
+            return pts
+
+        p_left = fake_pose(0.28, 0.62)
+        p_right = fake_pose(0.74, 0.58)
+
+        # Doubles tracks both players and preserves P1/P2 identity even when MediaPipe order flips
+        picked1, slots1 = _select_doubles_poses([p_left, p_right], {'width': 1280, 'height': 720}, None, 'doubles', [None, None])
+        self.assertEqual(len(picked1), 2)
+        id_by_idx1 = {idx: sid for sid, idx, _ in picked1}
+        picked2, _ = _select_doubles_poses([p_right, p_left], {'width': 1280, 'height': 720}, None, 'doubles', slots1)
+        self.assertEqual(len(picked2), 2)
+        id_by_idx2 = {idx: sid for sid, idx, _ in picked2}
+        # p_left stayed same player id, p_right stayed other player id
+        self.assertEqual(id_by_idx1[0], id_by_idx2[1])
+        self.assertEqual(id_by_idx1[1], id_by_idx2[0])
+
+        # Locked mode: click right-side player (0.74, 0.58), verify it picks index 1 (p_right)
+        lock_state = {'x': 0.74, 'y': 0.58, 'area': None, 'missed': 0}
+        first_pick = _select_locked_pose([p_left, p_right], lock_state)
+        self.assertIsNotNone(first_pick)
+        self.assertEqual(first_pick[0], 1)
+
+        # When p_right steps out of view leaving only p_left on screen, lock MUST return None (never switch!)
+        only_left_pick = _select_locked_pose([p_left], lock_state)
+        self.assertIsNone(only_left_pick)
+        self.assertEqual(lock_state['missed'], 1)
+
+        # Serializer accepts target-only and points+target calibration cleanly
+        s = SessionSerializer()
+        cal_only_target = s.validate_calibration({'target': {'mode': 'single', 'x': 0.74, 'y': 0.58}})
+        self.assertEqual(cal_only_target['target']['mode'], 'single')
+        self.assertAlmostEqual(cal_only_target['target']['x'], 0.74, places=2)
+        with self.assertRaises(Exception):
+            s.validate_calibration({'target': {'mode': 'single', 'x': 1.5, 'y': 0.5}})
+
+    def test_planted_foot_and_dominant_half_reject_net_crossing_glitches(self):
+        from types import SimpleNamespace
+        from .inference import _project_foot
+        from .movement import summarize_movement
+        from .physics import court_homography
+
+        # Planted foot test: when left foot is cleanly planted lower on image (y=0.80) and right ankle glitches up (y=0.48),
+        # _project_foot must project the lower planted foot instead of averaging them onto the opponent half.
+        corners = [[100.0, 650.0], [1180.0, 650.0], [920.0, 250.0], [360.0, 250.0]]
+        transform = court_homography(corners, 'singles')
+        pts = [SimpleNamespace(x=0.5, y=0.5, z=0.0, visibility=0.95) for _ in range(33)]
+        for i in (27, 29, 31):
+            pts[i] = SimpleNamespace(x=0.5, y=0.80, z=0.0, visibility=0.95)
+        for i in (28, 30, 32):
+            pts[i] = SimpleNamespace(x=0.5, y=0.48, z=0.0, visibility=0.95)
+        planted = _project_foot(pts, {'width': 1280, 'height': 720}, transform, 'singles')
+        self.assertIsNotNone(planted)
+        self.assertLess(planted[2], 6.7)
+
+        # Dominant-half test: 24 samples near (2.6, 2.5) + 2 opponent-glitch samples across the net at y=9.5
+        samples = [(i * 0.25, 2.6, 2.0 + (i % 4) * 0.3) for i in range(24)]
+        samples.insert(10, (2.55, 2.8, 9.5))
+        samples.insert(11, (2.65, 2.8, 9.5))
+        res = summarize_movement(samples, court='singles')
+        self.assertTrue(res['available'])
+        self.assertEqual(sum(sum(row) for row in res['heatmap'][6:]), 0)
+
+    def test_moving_camera_court_auto_adjustment(self):
+        import cv2
+        import numpy as np
+        from .calibration import adjust_court_for_motion
+        from .court_vision import official_court_segments
+
+        w, h = 640, 360
+        def render_court(corners):
+            img = np.full((h, w, 3), (45, 95, 40), dtype=np.uint8)
+            src = np.float32([[0.0, 0.0], [6.10, 0.0], [6.10, 13.40], [0.0, 13.40]])
+            H = cv2.getPerspectiveTransform(src, np.float32(corners))
+            for x1, y1, x2, y2, _ in official_court_segments('doubles'):
+                p = cv2.perspectiveTransform(np.float32([[[x1, y1]], [[x2, y2]]]), H).reshape(-1, 2)
+                cv2.line(img, (int(round(p[0][0])), int(round(p[0][1]))), (int(round(p[1][0])), int(round(p[1][1]))), (242, 242, 242), 2, cv2.LINE_AA)
+            return img
+
+        pts1 = [[90.0, 310.0], [530.0, 310.0], [420.0, 130.0], [200.0, 130.0]]
+        # Pan camera: court shifts +22px right, -14px up in image
+        pts2 = [[p[0] + 22.0, p[1] - 14.0] for p in pts1]
+        img1 = render_court(pts1)
+        img2 = render_court(pts2)
+        g1 = cv2.cvtColor(img1, cv2.COLOR_BGR2GRAY)
+
+        # Stationary check produces no drift
+        same_res, _ = adjust_court_for_motion(img1, prev_points=pts1, court='doubles', prev_gray=g1)
+        self.assertTrue(same_res['available'])
+        self.assertFalse(same_res['changed'])
+
+        # Panned frame tracks all 4 shifted corners onto the moved lines automatically
+        moved_res, _ = adjust_court_for_motion(img2, prev_points=pts1, court='doubles', prev_gray=g1)
+        self.assertTrue(moved_res['available'])
+        self.assertTrue(moved_res['changed'])
+        for got, exp in zip(moved_res['points'], pts2):
+            self.assertLess(abs(got[0] - exp[0]), 4.5)
+            self.assertLess(abs(got[1] - exp[1]), 4.5)
+
+
+class SecurityChecksTest(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.user_a = User.objects.create_user(username='sec_alice', password='Password!123')
+        self.user_b = User.objects.create_user(username='sec_bob', password='Password!123')
+        self.session_a = Session.objects.create(
+            owner=self.user_a,
+            name='Alice Private Match',
+            court='singles',
+            recording='unused.webm',
+        )
+
+    def test_unauthenticated_api_endpoints_are_blocked(self):
+        for url in ('/api/sessions/', '/api/goals/', '/api/auth/profile/', '/api/calculations/'):
+            res = self.client.get(url)
+            self.assertIn(res.status_code, (401, 403), msg=f'Expected auth block on {url}')
+
+    def test_cross_user_session_isolation(self):
+        self.client.force_login(self.user_b)
+        sid = self.session_a.id
+        for method, url in (
+            ('get', f'/api/sessions/{sid}/'),
+            ('delete', f'/api/sessions/{sid}/'),
+            ('get', f'/api/sessions/{sid}/export/'),
+            ('get', f'/api/sessions/{sid}/export-pdf/'),
+            ('get', f'/api/sessions/{sid}/tracked-video/'),
+        ):
+            res = getattr(self.client, method)(url)
+            self.assertEqual(res.status_code, 404, msg=f'Cross-user access leak on {method.upper()} {url}')
+
+    def test_path_traversal_and_security_headers(self):
+        for bad_path in ('/../.env', '/..%2f.env', '/unknown-secret.txt'):
+            res = self.client.get(bad_path)
+            self.assertEqual(res.status_code, 404)
+
+        res = self.client.get('/api/health/')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.headers.get('X-Frame-Options'), 'DENY')
+        self.assertEqual(res.headers.get('X-Content-Type-Options'), 'nosniff')
+        self.assertEqual(res.headers.get('Referrer-Policy'), 'same-origin')
+
+    def test_security_settings_invariants(self):
+        from django.conf import settings
+        self.assertTrue(settings.SESSION_COOKIE_HTTPONLY)
+        self.assertTrue(settings.SECURE_CONTENT_TYPE_NOSNIFF)
+        self.assertEqual(settings.X_FRAME_OPTIONS, 'DENY')
+        self.assertEqual(settings.SECURE_REFERRER_POLICY, 'same-origin')
+
+
+class ShuttleTrackerTest(TestCase):
+    def test_tracks_flying_shuttle_and_ignores_player_box(self):
+        import cv2
+        import numpy as np
+        from .shuttle import ShuttleTracker
+
+        w, h = 480, 270
+        tracker = ShuttleTracker()
+        # Simulate static court + moving bright shuttlecock across 4 frames + moving white patch inside player torso box
+        positions = [(0.25, 0.45), (0.32, 0.36), (0.39, 0.29), (0.46, 0.25)]
+        detected = []
+        for idx, (sx, sy) in enumerate(positions):
+            frame = np.full((h, w, 3), (45, 95, 40), dtype=np.uint8)
+            cv2.line(frame, (40, 220), (440, 220), (245, 245, 245), 2)  # static court line
+            # Moving white shirt patch inside player box (must be ignored!)
+            cv2.circle(frame, (340 + idx * 6, 175), 9, (245, 245, 245), -1)
+            # Ceiling/wall glare at top (must be ignored!)
+            cv2.rectangle(frame, (100 + idx * 4, 8), (130 + idx * 4, 22), (245, 245, 245), -1)
+            # Flying neon-white shuttlecock
+            cv2.circle(frame, (int(sx * w), int(sy * h)), 3, (190, 255, 240), -1)
+            res = tracker.update(frame, t_sec=idx * 0.1, player_boxes=[(0.65, 0.50, 0.85, 0.90)])
+            if idx > 0:
+                detected.append(res)
+
+        self.assertTrue(all(item is not None for item in detected))
+        for item, (ex, ey) in zip(detected, positions[1:]):
+            self.assertLess(abs(item[0] - ex), 0.03)
+            self.assertLess(abs(item[1] - ey), 0.03)
+
+    def test_detects_racket_shuttle_hit_and_stroke_power(self):
+        from .shuttle import detect_shuttle_strokes
+
+        # Shuttle approaches right hand (0.52, 0.42), reverses strongly off the racket at t=0.20s
+        samples = [
+            {'t': 0.10, 'kp': {'16': [0.50, 0.46, 0.9]}, 'shuttle': [0.42, 0.40, 0.9]},
+            {'t': 0.20, 'kp': {'16': [0.53, 0.43, 0.95]}, 'shuttle': [0.54, 0.41, 0.95]},
+            {'t': 0.30, 'kp': {'16': [0.54, 0.44, 0.9]}, 'shuttle': [0.36, 0.28, 0.92]},
+        ]
+        res = detect_shuttle_strokes(samples)
+        self.assertTrue(res['available'])
+        self.assertEqual(res['count'], 1)
+        self.assertAlmostEqual(res['events'][0]['t'], 0.20, places=2)
+        self.assertGreaterEqual(res['peak_power'], 40)
+
+    def test_core_metrics_are_deterministic_and_isolated_from_shuttle_features(self):
+        from .inference import compute_session_score, estimate_jumps
+        from .movement import summarize_movement
+
+        ground = [(i * 0.1, 2.0 + i * 0.08, 3.0 + (i % 3) * 0.05) for i in range(25)]
+        vert = [(i * 0.1, 0.50, 0.80, 0.30) for i in range(25)]
+        mov1 = summarize_movement(ground, court='doubles')
+        mov2 = summarize_movement(ground, court='doubles')
+        self.assertEqual(mov1, mov2)
+
+        jump = estimate_jumps(vert)
+        base_payload = {
+            'pose_detection_percent': 88.0,
+            'joint_angles': {'left_knee': {'mean_degrees': 142.0, 'min_degrees': 110.0, 'max_degrees': 170.0, 'samples': 25}},
+            'movement': mov1,
+            'jump': jump,
+        }
+        with_shuttle = {**base_payload, 'strokes': {'available': True, 'count': 5, 'peak_power': 80, 'avg_power': 60.0}}
+        self.assertEqual(compute_session_score(base_payload), compute_session_score(with_shuttle))

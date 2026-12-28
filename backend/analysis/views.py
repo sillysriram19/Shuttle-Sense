@@ -200,12 +200,17 @@ class SessionViewSet(viewsets.ModelViewSet):
         court = request.data.get('court', 'doubles')
         if court not in ('singles', 'doubles'):
             court = 'doubles'
+        target = None
+        raw_target = request.data.get('target')
+        if raw_target:
+            try:
+                target = json.loads(raw_target) if isinstance(raw_target, str) else raw_target
+            except (ValueError, TypeError):
+                return Response({'detail': 'Invalid target selection.'}, status=400)
+        auto_court = str(request.data.get('auto_court', '')).lower() in ('1', 'true', 'yes')
         from .inference import detect_live_pose
         try:
-            previous_center = request.data.get('previous_center')
-            if isinstance(previous_center, str):
-                previous_center = json.loads(previous_center)
-            return Response(detect_live_pose(frame_file.read(), points=points, court=court, previous_center=previous_center))
+            return Response(detect_live_pose(frame_file.read(), points=points, court=court, target=target, auto_court=auto_court))
         except ValueError as exc:
             return Response({'detail': str(exc)}, status=400)
 
@@ -398,8 +403,11 @@ class SessionViewSet(viewsets.ModelViewSet):
         writer.writerow([str(session.id), session.name, session.status])
         if session.results and session.results.get('pose_detection_percent') is not None:
             writer.writerow(['Player visibility percent', session.results.get('pose_detection_percent')])
-            if session.results.get('overall_score') is not None:
-                writer.writerow(['Estimated score', session.results.get('overall_score')])
+            metrics = SessionSerializer(session).get_display_metrics(session)
+            if metrics['score'] is not None:
+                writer.writerow(['Practice score', metrics['score']])
+            elif metrics['score_reason']:
+                writer.writerow(['Practice assessment', metrics['score_reason']])
             writer.writerow(['Joint', 'Mean degrees', 'Min degrees', 'Max degrees', 'Samples'])
             for key, value in session.results.get('joint_angles', {}).items():
                 writer.writerow([key, value['mean_degrees'], value['min_degrees'], value['max_degrees'], value['samples']])
@@ -416,7 +424,6 @@ class SessionViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['get'], url_path='report-pdf')
     def report_pdf(self, request, pk=None):
         from reportlab.pdfgen import canvas
-        from .inference import compute_session_score
         session = self.get_object()
         output = io.BytesIO()
         report = canvas.Canvas(output)
@@ -429,11 +436,13 @@ class SessionViewSet(viewsets.ModelViewSet):
             report.drawString(50, 705, 'No video analysis results yet.')
         else:
             y = 705
-            score = results.get('overall_score')
-            if score is None and results.get('pose_frames'):
-                score = compute_session_score(results)
+            metrics = SessionSerializer(session).get_display_metrics(session)
+            score = metrics['score']
             if score is not None:
                 report.drawString(50, y, f'Estimated score: {score} / 100')
+                y -= 25
+            elif metrics['score_reason']:
+                report.drawString(50, y, 'Practice score unavailable due to limited tracking.')
                 y -= 25
             if results.get('pose_detection_percent') is not None:
                 report.drawString(50, y, f"Player visibility: {results.get('pose_detection_percent')}%")

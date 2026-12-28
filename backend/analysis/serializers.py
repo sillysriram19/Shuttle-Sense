@@ -48,15 +48,25 @@ class SessionSerializer(serializers.ModelSerializer):
         results = session.results or {}
         valid = session.status == 'completed' and results.get('validated') is True
         score = None
+        score_reason = ''
+        assessment = ''
         if session.status == 'completed':
-            score = results.get('overall_score')
-            if score is None and results.get('pose_frames'):
-                from .inference import compute_session_score
+            from .inference import compute_session_score, practice_score_reason
+            score_reason = practice_score_reason(results)
+            if not score_reason:
                 score = compute_session_score(results)
+                if score is not None:
+                    assessment = (
+                        'Your tracked movement and joint range met most of the practice benchmarks.'
+                        if score >= 75 else
+                        'Your tracked movement and joint range met some of the practice benchmarks.'
+                        if score >= 50 else
+                        'Your tracked movement and joint range met few of the practice benchmarks.'
+                    )
         jump_cm = results.get('jump_cm') if valid else (results.get('jump', {}).get('peak_jump_cm') if session.status == 'completed' else None)
         jump_in = results.get('jump', {}).get('peak_jump_in') if session.status == 'completed' else None
         reliability = 'Validated analysis' if valid else ('Estimated session score' if score is not None else 'No validated measurements available.')
-        return {'duration_seconds': duration, 'score': score, 'jump_cm': jump_cm, 'jump_in': jump_in, 'reliability': reliability}
+        return {'duration_seconds': duration, 'score': score, 'score_reason': score_reason, 'assessment': assessment, 'jump_cm': jump_cm, 'jump_in': jump_in, 'reliability': reliability}
 
     class Meta:
         model = Session
@@ -79,9 +89,36 @@ class SessionSerializer(serializers.ModelSerializer):
     def validate_calibration(self, value):
         if not value:
             return value
-        from .calibration import validate_corners
-        try:
-            validate_corners(value['points'])
-        except (KeyError, ValueError, TypeError):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError('Calibration must be an object.')
+        cleaned = {}
+        points = value.get('points')
+        if points is not None:
+            from .calibration import validate_corners
+            try:
+                validate_corners(points)
+            except (KeyError, ValueError, TypeError):
+                raise serializers.ValidationError('Provide four ordered, convex court corners as [x, y] coordinates.')
+            cleaned['points'] = points
+            cleaned['validated'] = bool(value.get('validated', False))
+        target = value.get('target')
+        if target is not None:
+            if not isinstance(target, dict):
+                raise serializers.ValidationError('Target lock must be an object.')
+            mode = target.get('mode', 'both')
+            if mode not in ('both', 'single'):
+                raise serializers.ValidationError('Target mode must be "both" or "single".')
+            if mode == 'single':
+                try:
+                    tx = float(target['x'])
+                    ty = float(target['y'])
+                except (KeyError, TypeError, ValueError):
+                    raise serializers.ValidationError('Locked target requires numeric normalized x and y coordinates.')
+                if not (0.0 <= tx <= 1.0 and 0.0 <= ty <= 1.0):
+                    raise serializers.ValidationError('Locked target coordinates must be between 0 and 1.')
+                cleaned['target'] = {'mode': 'single', 'x': round(tx, 4), 'y': round(ty, 4)}
+            else:
+                cleaned['target'] = {'mode': 'both'}
+        if not cleaned:
             raise serializers.ValidationError('Provide four ordered, convex court corners as [x, y] coordinates.')
-        return {'points': value['points'], 'validated': False}
+        return cleaned

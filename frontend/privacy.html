@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Privacy Policy · Shuttle Sense</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="theme.css?v=original-finish">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <style>
+    body.privacy-page {
+      display: block;
+      min-height: 100vh;
+      padding: 32px 20px 64px;
+    }
+    .privacy-wrap {
+      max-width: 780px;
+      margin: 0 auto;
+    }
+    .privacy-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    .privacy-card {
+      padding: 28px;
+      display: grid;
+      gap: 18px;
+    }
+    .privacy-card h1 {
+      margin: 4px 0 0;
+    }
+    .privacy-card h2 {
+      font-size: 1.05rem;
+      margin: 8px 0 6px;
+    }
+    .privacy-card p, .privacy-card li {
+      line-height: 1.6;
+    }
+    .privacy-card ul {
+      margin: 0;
+      padding-left: 20px;
+      display: grid;
+      gap: 6px;
+    }
+  </style>
+</head>
+<body class="privacy-page">
+  <div class="privacy-wrap">
+    <div class="privacy-top">
+      <a class="landing-brand" href="/">✳ <span>Shuttle Sense</span></a>
+      <div style="display:flex;gap:10px;align-items:center">
+        <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch to dark mode"><span class="theme-icon" aria-hidden="true">☾</span><span class="theme-label">Dark mode</span></button>
+        <a class="outline" href="/" style="text-decoration:none;padding:8px 14px;border-radius:10px">← Back to app</a>
+      </div>
+    </div>
+
+    <main class="card privacy-card">
+      <div>
+        <span class="eyebrow">PRIVACY POLICY</span>
+        <h1>Your data, kept private to your practice.</h1>
+        <p class="muted">Last updated: December 24, 2026</p>
+      </div>
+
+      <section>
+        <h2>1. Information We Collect (Minimal Only)</h2>
+        <ul>
+          <li><strong>Account login:</strong> Your username and password hash (no phone number, date of birth, or street address is required or collected).</li>
+          <li><strong>Optional player info:</strong> Display name and optional height (used solely to improve jump-height estimates).</li>
+          <li><strong>Videos &amp; practice sessions:</strong> Badminton recordings you choose to upload or record, court corner markings, session notes, and generated pose/movement metrics.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>2. How Your Data Is Used</h2>
+        <p>Your recordings and markings are used solely to compute your pose angles, jump height, court heatmaps, speed/distance estimates, and downloadable reports (tracked video, CSV, and PDF).</p>
+      </section>
+
+      <section>
+        <h2>3. Live Camera &amp; Video Processing</h2>
+        <p>Live camera previews run directly in your browser. Frames sent to the server for live pose or court detection are processed on demand and are not saved to your library unless you record and upload a video.</p>
+      </section>
+
+      <section>
+        <h2>4. Access Control &amp; Security</h2>
+        <ul>
+          <li>Your sessions, videos, and reports are scoped strictly to your authenticated account.</li>
+          <li>Only essential authentication and CSRF cookies are used — no third-party advertising trackers.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>5. Children's Privacy &amp; Age Consent</h2>
+        <p>Shuttle Sense does not collect birthdates, phone numbers, or street addresses. Account creation requires confirming you are at least 13 years old or have a parent/guardian's permission.</p>
+      </section>
+
+      <section>
+        <h2>6. Managing or Deleting Your Data</h2>
+        <p>You can delete any uploaded video and its analysis results at any time using the <strong>Delete</strong> button inside a video session.</p>
+      </section>
+    </main>
+
+    <footer style="margin-top:24px;padding:16px 0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--muted);border-top:1px solid var(--line)">
+      <span>Shuttle Sense · Performance studio</span>
+      <span class="legal-links">
+        <a href="privacy.html">Privacy Policy</a>
+        <a href="terms.html">Terms &amp; Conditions</a>
+        <a href="cookies.html">Cookie Policy</a>
+        <button type="button" class="legal-link-btn" data-cookie-settings>Cookie settings</button>
+      </span>
+    </footer>
+  </div>
+  <script type="module" src="theme.js"></script>
+  <script type="module" src="consent.js"></script>
+</body>
+</html>

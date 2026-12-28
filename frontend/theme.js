@@ -8,7 +8,7 @@ const initialTheme = storedTheme === 'dark' || storedTheme === 'light'
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   document.documentElement.style.colorScheme = theme;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#101f1b' : '#166b4d');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#111317' : '#f3faee');
   document.querySelectorAll('[data-theme-toggle]').forEach(button => {
     const next = theme === 'dark' ? 'light' : 'dark';
     button.setAttribute('aria-label', `Switch to ${next} mode`);
@@ -20,8 +20,19 @@ function applyTheme(theme) {
 }
 
 applyTheme(initialTheme);
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 document.querySelectorAll('[data-theme-toggle]').forEach(button => button.addEventListener('click', () => {
   const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
   try { localStorage.setItem(storageKey, theme); } catch {}
-  applyTheme(theme);
+  if (!document.startViewTransition || reducedMotion.matches) {
+    applyTheme(theme);
+    return;
+  }
+  const r = button.getBoundingClientRect();
+  const root = document.documentElement;
+  root.style.setProperty('--tx', `${Math.round(r.left + r.width / 2)}px`);
+  root.style.setProperty('--ty', `${Math.round(r.top + r.height / 2)}px`);
+  root.classList.add('theme-switching');
+  const vt = document.startViewTransition(() => applyTheme(theme));
+  vt.finished.finally(() => root.classList.remove('theme-switching'));
 }));

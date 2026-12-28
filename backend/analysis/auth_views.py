@@ -18,7 +18,10 @@ def identity_data(request):
     details = PlayerProfile.objects.filter(user=user).first() if user.is_authenticated else None
     profile_choices = {
         **{
-            name: [[value, label] for value, label in PlayerProfile._meta.get_field(name).choices]
+            name: [['', '']] + [
+                [value, label] for value, label in PlayerProfile._meta.get_field(name).choices
+                if value != ''
+            ]
             for name in ('dominant_hand', 'skill_level', 'preferred_format')
         },
         'phone_codes': [
@@ -36,15 +39,7 @@ def identity_data(request):
             ['+33', 'France (+33)'],
         ],
     } if user.is_authenticated else {}
-    profile_complete = bool(
-        user.is_authenticated
-        and user.first_name.strip()
-        and user.last_name.strip()
-        and user.email.strip()
-        and details
-        and details.phone.strip()
-        and details.date_of_birth
-    )
+    profile_complete = bool(user.is_authenticated)
     return {
         'authenticated': user.is_authenticated,
         'user': {'username': user.get_username(), 'name': user.get_full_name() or user.get_username(), 'first_name': user.first_name, 'last_name': user.last_name, 'email': user.email, 'joined_at': user.date_joined.isoformat(), 'role': 'administrator' if user.is_staff else 'coach' if user.assigned_players.exists() else 'player', 'details': PlayerProfileSerializer(details).data if details else {}, 'profile_choices': profile_choices, 'profile_complete': profile_complete} if user.is_authenticated else None,
@@ -68,6 +63,8 @@ def sign_in(request):
     except (ValueError, UnicodeDecodeError):
         return JsonResponse({'detail': 'Invalid request.'}, status=400)
     if not isinstance(data, dict) or not isinstance(data.get('username'), str) or not isinstance(data.get('password'), str):
+        return JsonResponse({'detail': 'Username and password are required.'}, status=400)
+    if not data['username'].strip() or not data['password']:
         return JsonResponse({'detail': 'Username and password are required.'}, status=400)
     user = authenticate(request, username=data['username'], password=data['password'])
     if user is None:
@@ -119,7 +116,10 @@ def profile(request):
                 request.user.save(update_fields=list(user_data))
             if detail_data:
                 detail_serializer.save(user=request.user)
-    response = JsonResponse(identity_data(request))
+    payload = identity_data(request)
+    if request.method == 'PATCH':
+        payload['detail'] = 'Profile updated.'
+    response = JsonResponse(payload)
     response['Cache-Control'] = 'no-store'
     return response
 
@@ -134,6 +134,8 @@ def register(request):
     if not isinstance(data, dict) or not isinstance(data.get('username'), str) or not isinstance(data.get('password'), str):
         return JsonResponse({'detail': 'Username and password are required.'}, status=400)
     username = data['username'].strip()
+    if not username or not data['password']:
+        return JsonResponse({'detail': 'Username and password are required.'}, status=400)
     email = ''
     if '@' in username:
         try:

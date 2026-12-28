@@ -29,3 +29,8 @@ def detect_court_corners_multiframe(frames_bytes, court='doubles'):
 def refine_court_corners(image_bytes, points, court='doubles'):
     from .court_vision import refine_court_corners as _refine
     return _refine(image_bytes, points, court=court)
+
+
+def adjust_court_for_motion(frame_bgr, prev_points=None, court='doubles', prev_gray=None):
+    from .court_vision import adjust_court_for_motion as _adjust
+    return _adjust(frame_bgr, prev_points=prev_points, court=court, prev_gray=prev_gray)

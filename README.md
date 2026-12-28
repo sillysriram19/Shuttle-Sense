@@ -86,25 +86,3 @@ Tests cover physical units, invalid flight-time inputs, movement with irregular 
 Calibrated movement: session calibration maps four ordered court corners (near left, near right, far right, far left) to court metres. The pose pipeline projects visible foot midpoints, uses decoded frame timestamps, samples one-person frames and rejects gaps, off-court positions and implausible jumps. Short-window aggregation and a noise threshold reduce drift but do not establish measurement accuracy. Results are estimates; occlusion, jumping, lens distortion and person changes can invalidate them. Validate against known distances before relying on measurements. A dedicated shuttle detector, 3D geometry or measurement sensor is still required for shuttle speed. Changing court/calibration clears previous results and permits reprocessing.
 
 The public landing page opens before the workspace, with responsive layout, animated court illustration, reveal transitions and reduced-motion support. Sign-in remains required for account and recording endpoints.
-
-
-## Analysis reliability and efficiency update
-
-New analyses use version 2.1. Court coverage integrates elapsed time across valid in-court segments rather than counting frames; missing, airborne, off-court and implausible segments receive no dwell time. Heatmap cells store seconds and the UI shows usable tracking duration. Existing recordings can be reanalysed with **Check video**; saved historical results are not silently rewritten.
-
-Angle summaries retain extrema and add median and 5th/95th percentiles. The heuristic practice score uses these percentiles to reduce single-frame outlier influence and gives no default angle points when joints are unobserved. It is not a validated skill rating. Jump height requires measured profile height; jump interval masking still uses a body-scale assumption when height is absent and is not ground-truth contact detection.
-
-Live court transforms are cached by calibration coordinates and court type, without caching recordings or pose responses. Jump baseline windows use timestamp lookup rather than full-video scans for every sample. Frontend requests enforce deadlines through response-body downloads, combine caller cancellation with timeout, and reject pagination cycles. Background refreshes share in-flight requests and avoid reloading reminders on every analysis poll. MediaPipe resources close explicitly at process exit.
-
-These changes pass automated regression tests and synthetic checks. Real tracking accuracy, identity stability, jump measurements, and court calibration still require comparison with labelled real footage and independent measurements.
-
-
-## Repeatability and tracking update (2.2)
-
-Unchanged recording content, calibration, court type, player selection, measured profile height, model weights, runtime versions and analysis source reuse the saved per-session result. SHA-256 fingerprints invalidate reuse when these inputs change. This guarantees repeatability for reused inputs; it does not establish ground-truth accuracy. Historical results without fingerprints are analysed once with the current code.
-
-Offline pose analysis now runs one continuous temporal tracker at up to 640-pixel input width, with higher visibility thresholds. Live requests pass the prior hip center to reduce player switching without sharing tracking state across users. Stick interpolation is linear between observed landmarks and trails break at gaps or large position jumps. Uncertain landmarks are hidden.
-
-Speed uses robust median pairwise velocity slopes over continuous 0.8–1.0 second windows, with residual and gap rejection. Top speed is the fastest supported sustained estimate, not an instantaneous peak. Missing support yields no speed rather than a capped or invented number. Saved overlay speeds and top-speed summaries use the same masked ground samples and velocity estimator. Preview speed follows the same robust-window approach. Distances remain foot-position estimates and can still be affected by stride, perspective, camera movement and calibration error.
-
-Synthetic tests cover known constant velocity, stationary jitter, gaps, jump masks and exact saved-result reuse. Real-video error bounds have not been established. Confirm the selected player and four court corners; compare against measured distances and timings before relying on physical measurements.

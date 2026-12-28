@@ -15,21 +15,18 @@ def analyze_session(self, session_id):
             return bool(Session.objects.filter(pk=session_id, status='processing').update(progress=value))
         profile = PlayerProfile.objects.filter(user=session.owner).first()
         height_cm = float(profile.height_cm) if profile and profile.height_cm else None
-        from .reproducibility import analysis_fingerprint
-        fingerprint = analysis_fingerprint(session, height_cm)
-        if fingerprint and session.results and session.metadata.get('analysis_input_hash') == fingerprint:
-            Session.objects.filter(pk=session_id, status='processing').update(status='completed', progress=100, error='')
-            return
         metadata, results = analyze_video(session.recording.path, progress, calibration=session.calibration, court=session.court, player_height_cm=height_cm)
         if results is not None:
-            if fingerprint:
-                metadata['analysis_input_hash'] = fingerprint
-            Session.objects.filter(pk=session_id, status='processing').update(metadata=metadata, results=results, status='completed', progress=100, error='')
+            updates = {'metadata': metadata, 'results': results, 'status': 'completed', 'progress': 100, 'error': ''}
+            effective_cal = session.calibration
+            if (not effective_cal or not effective_cal.get('points')) and results.get('auto_calibration'):
+                target_cfg = effective_cal.get('target') if isinstance(effective_cal, dict) else None
+                effective_cal = {**results['auto_calibration'], **({'target': target_cfg} if target_cfg else {})}
+                updates['calibration'] = effective_cal
+            Session.objects.filter(pk=session_id, status='processing').update(**updates)
             if results.get('track') and Path(session.recording.path).is_file():
                 src_path = session.recording.path
                 out_path = tracked_video_path(src_path)
-                # Derived video must correspond to these newly computed tracks.
-                out_path.unlink(missing_ok=True)
                 lock_path = out_path.with_name(f'{out_path.stem}.building')
                 prog_path = out_path.with_name(f'{out_path.stem}.progress')
                 if not out_path.is_file() and not lock_path.exists():
@@ -37,7 +34,7 @@ def analyze_session(self, session_id):
                         lock_path.write_text('1', encoding='utf-8')
                         prog_path.write_text('1', encoding='utf-8')
                         track_data = results['track']
-                        cal_data = session.calibration
+                        cal_data = effective_cal
                         court_val = session.court
                         def warm_render():
                             try:
